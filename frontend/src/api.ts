@@ -150,7 +150,8 @@ async function refreshSession(): Promise<boolean> {
 function requestHeaders(init: RequestInit, accept: string) {
   const headers = new Headers(init.headers)
   if (!headers.has('Accept')) headers.set('Accept', accept)
-  if (init.body !== undefined && init.body !== null && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  // FormData must keep its own multipart Content-Type; only plain JSON bodies get the header.
+  if (init.body !== undefined && init.body !== null && !(init.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   const token = accessToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
   return headers
@@ -267,6 +268,15 @@ export async function finishInterviewApi(interviewId: string | number) { return 
 export async function fetchInterviews() { return apiRequest<any[]>('/interviews') }
 export async function resumeInterviewApi(interviewId: string | number) { return apiRequest<any>(`/interviews/${interviewId}`) }
 export async function fetchProgress() { try { return await apiRequest<any[]>('/progress') } catch { return [] } }
+
+export type ResumeUpload = { id: number | string; fileName: string; text: string }
+
+/** Uploads a text PDF resume. The backend extracts its text (OSS upload optional). */
+export async function uploadResume(file: File): Promise<ResumeUpload> {
+  const form = new FormData()
+  form.append('file', file)
+  return apiRequest<ResumeUpload>('/resumes', { method: 'POST', body: form })
+}
 
 export type StreamAnswerOptions = { signal?: AbortSignal }
 
