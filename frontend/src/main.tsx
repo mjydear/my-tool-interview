@@ -5,7 +5,7 @@ import { answerInterviewApi, demoLogin, fetchInterviews, fetchKnowledge, fetchPe
 import './styles.css'
 
 type View = 'overview' | 'learn' | 'bank' | 'interview' | 'history' | 'admin'
-type InterviewState = { status: 'setup' | 'running' | 'done'; mode: string; difficulty: Difficulty; count: number; index: number; answer: string; feedback: string; apiId?: string | number; turns?: any[]; score?: number | null }
+type InterviewState = { status: 'setup' | 'running' | 'done'; mode: string; difficulty: Difficulty; count: number; index: number; answer: string; feedback: string; apiId?: string | number; turns?: any[]; score?: number | null; scoreDimensions?: string; summary?: string }
 
 const normalizeInterviewDifficulty = (value: unknown, fallback: Difficulty): Difficulty => {
   const normalized = String(value ?? '').toUpperCase()
@@ -56,7 +56,7 @@ function App() {
       try {
         const updated = await answerInterviewApi(current.apiId, current.index, current.answer)
         if (updated?.status === 'COMPLETED') {
-          setInterview((s) => ({ ...s, status: 'done', score: updated.score ?? s.score, turns: updated.turns ?? s.turns, count: updated.questionCount ?? s.count, index: updated.currentIndex ?? s.count, answer: '', feedback: '' }))
+          setInterview((s) => ({ ...s, status: 'done', score: updated.score ?? s.score, scoreDimensions: updated.scoreDimensions ?? s.scoreDimensions, summary: updated.summary ?? s.summary, turns: updated.turns ?? s.turns, count: updated.questionCount ?? s.count, index: updated.currentIndex ?? s.count, answer: '', feedback: '' }))
           toast('全部完成，面试已结束')
           return
         }
@@ -86,7 +86,7 @@ function App() {
           }
         }
         const finished = await finishInterviewApi(current.apiId)
-        setInterview((s) => ({ ...s, status: 'done', score: finished?.score ?? s.score, turns: finished?.turns ?? s.turns, count: finished?.questionCount ?? s.count, index: finished?.currentIndex ?? currentTurnIndex(finished?.turns ?? s.turns), answer: '', feedback: '' }))
+        setInterview((s) => ({ ...s, status: 'done', score: finished?.score ?? s.score, scoreDimensions: finished?.scoreDimensions ?? s.scoreDimensions, summary: finished?.summary ?? s.summary, turns: finished?.turns ?? s.turns, count: finished?.questionCount ?? s.count, index: finished?.currentIndex ?? currentTurnIndex(finished?.turns ?? s.turns), answer: '', feedback: '' }))
         toast('面试完成，正在生成复盘')
         return
       } catch { /* local completion fallback */ }
@@ -99,7 +99,7 @@ function App() {
       const active = interviews.find((item) => item?.status === 'IN_PROGRESS')
       if (!active?.id) return false
       const restored = await resumeInterviewApi(active.id)
-      setInterview((s) => ({ ...s, status: restored.status === 'COMPLETED' ? 'done' : 'running', mode: restored.mode ?? s.mode, difficulty: normalizeInterviewDifficulty(restored.difficulty, s.difficulty), count: restored.questionCount ?? 10, index: restored.currentIndex ?? currentTurnIndex(restored.turns), answer: '', feedback: '', apiId: restored.id, turns: restored.turns, score: restored.score ?? s.score }))
+      setInterview((s) => ({ ...s, status: restored.status === 'COMPLETED' ? 'done' : 'running', mode: restored.mode ?? s.mode, difficulty: normalizeInterviewDifficulty(restored.difficulty, s.difficulty), count: restored.questionCount ?? 10, index: restored.currentIndex ?? currentTurnIndex(restored.turns), answer: '', feedback: '', apiId: restored.id, turns: restored.turns, score: restored.score ?? s.score, scoreDimensions: restored.scoreDimensions ?? s.scoreDimensions, summary: restored.summary ?? s.summary }))
       setView('interview')
       toast('已恢复未完成面试')
       return true
@@ -173,13 +173,19 @@ function RunningInterview({ state, setState, submit, finish }: { state: Intervie
 function DoneInterview({ state, onAgain }: { state: InterviewState; onAgain: () => void }) {
   const [feedback, setFeedback] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const dimensions = useMemo(() => {
+    try {
+      const parsed = JSON.parse(state.scoreDimensions ?? '[]')
+      return Array.isArray(parsed) ? parsed : []
+    } catch { return [] }
+  }, [state.scoreDimensions])
   const generateFeedback = async () => {
     setFeedback(''); setStreaming(true)
     try {
       await streamAnswer('请根据本次面试表现，给出面向小白的总结、薄弱点和下一步建议。', (token) => setFeedback((current) => current + token))
     } finally { setStreaming(false) }
   }
-  return <div className="done-panel"><div className="done-icon"><Check size={30} /></div><p className="eyebrow">INTERVIEW COMPLETE</p><h1>这场面试，完成得很好。</h1><p>AI 正在整理你的回答、评分维度和改进建议。</p><div className="score-preview"><div><strong>{state.score != null ? state.score : '—'}</strong><span>综合得分</span></div><div><strong>4</strong><span>能力维度</span></div><div><strong>3</strong><span>重点建议</span></div></div>{feedback && <div className="ai-feedback"><div className="aside-label"><Sparkles size={15} />AI 复盘 {streaming ? '生成中…' : '已完成'}</div><p>{feedback}</p></div>}<div className="done-actions"><button className="primary-btn" onClick={generateFeedback} disabled={streaming}><Sparkles size={16} />{streaming ? '生成中…' : '生成 AI 复盘'}</button><button className="outline-btn" onClick={onAgain}><Play size={16} />再来一场</button></div></div>
+  return <div className="done-panel"><div className="done-icon"><Check size={30} /></div><p className="eyebrow">INTERVIEW COMPLETE</p><h1>这场面试，完成得很好。</h1><p>AI 正在整理你的回答、评分维度和改进建议。</p><div className="score-preview"><div><strong>{state.score != null ? state.score : '—'}</strong><span>综合得分</span></div><div><strong>{dimensions.length || '—'}</strong><span>能力维度</span></div><div><strong>{dimensions.length ? '3' : '—'}</strong><span>重点建议</span></div></div>{dimensions.length > 0 && <div className="dimension-list">{dimensions.map((d) => <div className="dimension-row" key={d.dimension}><div><b>{d.dimension}</b><small>{d.comment}</small></div><strong>{d.score}</strong></div>)}</div>}{state.summary && <div className="ai-feedback"><div className="aside-label"><Sparkles size={15} />复盘总结</div><p>{state.summary}</p></div>}{feedback && <div className="ai-feedback"><div className="aside-label"><Sparkles size={15} />AI 复盘 {streaming ? '生成中…' : '已完成'}</div><p>{feedback}</p></div>}<div className="done-actions"><button className="primary-btn" onClick={generateFeedback} disabled={streaming}><Sparkles size={16} />{streaming ? '生成中…' : '生成 AI 复盘'}</button><button className="outline-btn" onClick={onAgain}><Play size={16} />再来一场</button></div></div>
 }
 
 function History() { return <><div className="page-title"><div><p className="eyebrow">REFLECTIONS</p><h1>面试复盘</h1><p>复盘不是找错，而是把下一次回答提前练好。</p></div><div className="history-summary"><strong>76</strong><span>平均得分</span></div></div><div className="history-list">{[['综合面试 · Spring 全家桶', '2026/08/12', '82', '完成'], ['Redis 与分布式系统专项', '2026/08/09', '74', '完成'], ['简历专项面试', '2026/08/06', '72', '完成']].map(([title, date, score, status]) => <article className="history-row" key={title}><div className="history-mark"><FileText size={18} /></div><div className="history-name"><b>{title}</b><span>{date} · 10 道题</span></div><div className="history-score"><strong>{score}</strong><span>分</span></div><span className="done-tag"><Check size={13} />{status}</span><ChevronRight size={17} /></article>)}</div><div className="weakness-band"><div><p className="eyebrow">YOUR FOCUS</p><h2>本周薄弱点</h2><p>根据最近 4 场面试和练习记录计算</p></div><div className="weakness-items"><span><i style={{ background: '#d95a5a' }} />Elasticsearch <b>26</b></span><span><i style={{ background: '#8d73bc' }} />Kafka 消费语义 <b>39</b></span><span><i style={{ background: '#d98550' }} />JWT 刷新策略 <b>58</b></span></div></div></> }

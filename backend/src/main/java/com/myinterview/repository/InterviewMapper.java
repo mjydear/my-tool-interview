@@ -21,24 +21,24 @@ public interface InterviewMapper {
     @Select("select id from users where id = #{userId} for update")
     Long lockUser(@Param("userId") Long userId);
 
-    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, started_at, completed_at, updated_at from interviews where id = #{id}")
+    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, score_dimensions, summary, started_at, completed_at, updated_at from interviews where id = #{id}")
     InterviewRow findById(@Param("id") Long id);
 
-    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, started_at, completed_at, updated_at from interviews where user_id = #{userId} order by started_at desc, id desc")
+    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, score_dimensions, summary, started_at, completed_at, updated_at from interviews where user_id = #{userId} order by started_at desc, id desc")
     List<InterviewRow> findByUser(@Param("userId") Long userId);
 
-    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, started_at, completed_at, updated_at from interviews where user_id = #{userId} and status = 'IN_PROGRESS' limit 1")
+    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, score_dimensions, summary, started_at, completed_at, updated_at from interviews where user_id = #{userId} and status = 'IN_PROGRESS' limit 1")
     InterviewRow findInProgress(@Param("userId") Long userId);
 
-    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, started_at, completed_at, updated_at from interviews where user_id = #{userId} and status = 'IN_PROGRESS' order by started_at desc, id desc limit 1 for update")
+    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, score_dimensions, summary, started_at, completed_at, updated_at from interviews where user_id = #{userId} and status = 'IN_PROGRESS' order by started_at desc, id desc limit 1 for update")
     InterviewRow findInProgressForUpdate(@Param("userId") Long userId);
 
     /** Small scheduler scan; each candidate is re-read under its user's lock. */
-    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, started_at, completed_at, updated_at from interviews where status = 'IN_PROGRESS' order by updated_at asc, id asc limit #{limit}")
+    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, score_dimensions, summary, started_at, completed_at, updated_at from interviews where status = 'IN_PROGRESS' order by updated_at asc, id asc limit #{limit}")
     List<InterviewRow> findInProgressBatch(@Param("limit") int limit);
 
     /** Ownership is part of the SQL predicate so an id cannot cross users. */
-    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, started_at, completed_at, updated_at from interviews where id = #{id} and user_id = #{userId} for update")
+    @Select("select id, user_id, mode, difficulty, question_count, status, current_index, score, score_dimensions, summary, started_at, completed_at, updated_at from interviews where id = #{id} and user_id = #{userId} for update")
     InterviewRow findOwnedForUpdate(@Param("id") Long id, @Param("userId") Long userId);
 
     @Insert("insert into interviews (user_id, mode, difficulty, question_count, status, current_index, score, started_at, updated_at) values (#{userId}, #{mode}, #{difficulty}, #{questionCount}, #{status}, #{currentIndex}, #{score}, #{startedAt}, #{updatedAt})")
@@ -76,6 +76,13 @@ public interface InterviewMapper {
     int abandon(@Param("id") Long id, @Param("userId") Long userId,
                 @Param("completedAt") Instant completedAt, @Param("updatedAt") Instant updatedAt);
 
+    /** Persists the AI (or rule-based) review produced after an interview completes. */
+    @Update("update interviews set score_dimensions = #{scoreDimensions}, summary = #{summary}, updated_at = #{updatedAt} where id = #{id} and user_id = #{userId}")
+    int updateReview(@Param("id") Long id, @Param("userId") Long userId,
+                     @Param("scoreDimensions") String scoreDimensions,
+                     @Param("summary") String summary,
+                     @Param("updatedAt") Instant updatedAt);
+
     class InterviewRow {
         private Long id;
         private Long userId;
@@ -85,6 +92,8 @@ public interface InterviewMapper {
         private String status;
         private Integer currentIndex;
         private Integer score;
+        private String scoreDimensions;
+        private String summary;
         private Instant startedAt;
         private Instant completedAt;
         private Instant updatedAt;
@@ -105,6 +114,10 @@ public interface InterviewMapper {
         public void setCurrentIndex(Integer currentIndex) { this.currentIndex = currentIndex; }
         public Integer getScore() { return score; }
         public void setScore(Integer score) { this.score = score; }
+        public String getScoreDimensions() { return scoreDimensions; }
+        public void setScoreDimensions(String scoreDimensions) { this.scoreDimensions = scoreDimensions; }
+        public String getSummary() { return summary; }
+        public void setSummary(String summary) { this.summary = summary; }
         public Instant getStartedAt() { return startedAt; }
         public void setStartedAt(Instant startedAt) { this.startedAt = startedAt; }
         public Instant getCompletedAt() { return completedAt; }

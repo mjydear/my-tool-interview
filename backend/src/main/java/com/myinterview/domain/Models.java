@@ -14,6 +14,7 @@ public final class Models {
                                 int sortOrder) {}
     public record Interview(Long id, Long userId, String mode, String difficulty, int questionCount,
                             int currentIndex, String status, List<InterviewTurn> turns, Integer score,
+                            String scoreDimensions, String summary,
                             Instant createdAt, Instant updatedAt) {}
     public record InterviewTurn(Long id, Long interviewId, Long questionId, String question,
                                 String answer, Integer score, String feedback) {}

@@ -1,6 +1,9 @@
 package com.myinterview.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.myinterview.domain.Models;
+import com.myinterview.integration.AiInterviewService;
 import com.myinterview.repository.InterviewMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -52,14 +55,19 @@ public class InterviewService {
     private final AtomicLong demoIds = new AtomicLong();
     private final QuestionService questions;
     private final InterviewMapper mapper;
+    private final AiInterviewService ai;
+    private final ObjectMapper objectMapper;
     private final boolean demoMode;
     private final TransactionTemplate transactions;
 
     public InterviewService(QuestionService questions, InterviewMapper mapper,
+                            AiInterviewService ai, ObjectMapper objectMapper,
                             PlatformTransactionManager transactionManager,
                             @Value("${app.demo-mode:true}") boolean demoMode) {
         this.questions = questions;
         this.mapper = mapper;
+        this.ai = ai;
+        this.objectMapper = objectMapper;
         this.demoMode = demoMode;
         this.transactions = new TransactionTemplate(transactionManager);
     }
@@ -80,13 +88,13 @@ public class InterviewService {
     /** Accepts only the current question; late answers are converted to a blank timeout submission. */
     public Models.Interview answer(Long id, Long userId, int turnIndex, String answer) {
         if (demoMode) return withDemoUserLock(userId, () -> answerDemo(id, userId, turnIndex, answer));
-        return inTransaction(() -> answerPersistent(id, userId, turnIndex, answer));
+        return ensureReview(inTransaction(() -> answerPersistent(id, userId, turnIndex, answer)), userId);
     }
 
     /** Finishes early when requested; a completed interview is returned idempotently. */
     public Models.Interview finish(Long id, Long userId) {
         if (demoMode) return withDemoUserLock(userId, () -> finishDemo(id, userId));
-        return inTransaction(() -> finishPersistent(id, userId));
+        return ensureReview(inTransaction(() -> finishPersistent(id, userId)), userId);
     }
 
     public Models.Interview abandon(Long id, Long userId) {
@@ -97,13 +105,15 @@ public class InterviewService {
     /** Returns an owned interview and moves one expired current question forward if needed. */
     public Models.Interview resume(Long id, Long userId) {
         if (demoMode) return withDemoUserLock(userId, () -> resumeDemo(id, userId));
-        return inTransaction(() -> resumePersistent(id, userId));
+        return ensureReview(inTransaction(() -> resumePersistent(id, userId)), userId);
     }
 
     /** Lists only the caller's sessions. This is also a safe resume discovery endpoint. */
     public List<Models.Interview> list(Long userId) {
         if (demoMode) return withDemoUserLock(userId, () -> listDemo(userId));
-        return inTransaction(() -> listPersistent(userId));
+        return inTransaction(() -> listPersistent(userId)).stream()
+                .map(interview -> ensureReview(interview, userId))
+                .toList();
     }
 
     /**
@@ -332,7 +342,7 @@ public class InterviewService {
             turns.add(new Models.InterviewTurn(index + 1L, id, question.id(), question.title(), null, null, null));
         }
         Models.Interview interview = new Models.Interview(id, userId, mode, difficulty,
-                FIXED_QUESTION_COUNT, 0, "IN_PROGRESS", turns, null, now, now);
+                FIXED_QUESTION_COUNT, 0, "IN_PROGRESS", turns, null, null, null, now, now);
         demoData.put(id, interview);
         demoOpenedAt.put(id, now);
         return interview;
@@ -364,7 +374,8 @@ public class InterviewService {
         Instant now = Instant.now();
         Models.Interview abandoned = new Models.Interview(interview.id(), interview.userId(), interview.mode(),
                 interview.difficulty(), interview.questionCount(), interview.currentIndex(), "ABANDONED", interview.turns(),
-                interview.score(), interview.createdAt(), now);
+                interview.score(), interview.scoreDimensions(), interview.summary(),
+                interview.createdAt(), now);
         demoData.put(id, abandoned);
         demoOpenedAt.remove(id);
         return abandoned;
@@ -423,6 +434,7 @@ public class InterviewService {
         }
         Models.Interview next = new Models.Interview(interview.id(), interview.userId(), interview.mode(),
                 interview.difficulty(), interview.questionCount(), nextIndex, "IN_PROGRESS", turns, interview.score(),
+                interview.scoreDimensions(), interview.summary(),
                 interview.createdAt(), now);
         demoData.put(next.id(), next);
         demoOpenedAt.put(next.id(), now);
@@ -435,8 +447,10 @@ public class InterviewService {
 
     private Models.Interview completeDemo(Models.Interview interview, List<Models.InterviewTurn> turns, Instant now) {
         int score = scoreDemo(turns);
+        ReviewResult review = ruleReview(interview.mode() == null ? "综合面试" : interview.mode(), score);
         Models.Interview completed = new Models.Interview(interview.id(), interview.userId(), interview.mode(),
                 interview.difficulty(), interview.questionCount(), turns.size(), "COMPLETED", turns, score,
+                review.dimensionsJson(), review.summary(),
                 interview.createdAt(), now);
         demoData.put(completed.id(), completed);
         demoOpenedAt.remove(completed.id());
@@ -489,7 +503,8 @@ public class InterviewService {
         return new Models.Interview(row.getId(), row.getUserId(), row.getMode(), row.getDifficulty(),
                 row.getQuestionCount() == null ? turns.size() : row.getQuestionCount(),
                 row.getCurrentIndex() == null ? 0 : row.getCurrentIndex(), row.getStatus(), turns,
-                row.getScore(), row.getStartedAt(), row.getUpdatedAt());
+                row.getScore(), row.getScoreDimensions(), row.getSummary(),
+                row.getStartedAt(), row.getUpdatedAt());
     }
 
     private int currentIndex(InterviewMapper.InterviewRow row, List<InterviewMapper.TurnRow> turns) {
@@ -581,4 +596,142 @@ public class InterviewService {
             return work.get();
         }
     }
+
+    /**
+     * Ensures a completed interview has its review (score dimensions + summary).
+     * The review is generated outside the state-transition transaction because
+     * it may call the DeepSeek API; any failure degrades to rule-based output.
+     */
+    private Models.Interview ensureReview(Models.Interview interview, Long userId) {
+        if (interview == null || !"COMPLETED".equals(interview.status()) || interview.scoreDimensions() != null) {
+            return interview;
+        }
+        if (demoMode) return interview; // demo mode builds dimensions inside completeDemo
+        generateReviewPersistent(interview.id(), userId);
+        return toModel(requirePersistent(interview.id()));
+    }
+
+    private void generateReviewPersistent(Long id, Long userId) {
+        try {
+            InterviewMapper.InterviewRow row = mapper.findById(id);
+            if (row == null || !"COMPLETED".equals(row.getStatus()) || row.getScoreDimensions() != null) return;
+            List<InterviewMapper.TurnRow> turns = mapper.findTurns(id);
+            ReviewResult review = buildReview(row, turns);
+            mapper.updateReview(id, userId, review.dimensionsJson(), review.summary(), Instant.now());
+        } catch (RuntimeException ignored) {
+            // Review generation must never break interview completion.
+        }
+    }
+
+    private ReviewResult buildReview(InterviewMapper.InterviewRow row, List<InterviewMapper.TurnRow> turns) {
+        String mode = row.getMode() == null ? "综合面试" : row.getMode();
+        int score = row.getScore() == null ? 0 : row.getScore();
+        if (!ai.available()) return ruleReview(mode, score);
+        try {
+            String reply = ai.complete(reviewPrompt(row, turns));
+            return parseAiReview(reply, mode, score);
+        } catch (RuntimeException ignored) {
+            return ruleReview(mode, score);
+        }
+    }
+
+    private String reviewPrompt(InterviewMapper.InterviewRow row, List<InterviewMapper.TurnRow> turns) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("你是一名资深后端技术面试官。请根据以下模拟面试记录，为学员生成评分与复盘。\n");
+        sb.append("面试模式：").append(row.getMode() == null ? "综合面试" : row.getMode()).append("\n");
+        sb.append("难度：").append(row.getDifficulty()).append("\n");
+        sb.append("综合得分：").append(row.getScore() == null ? 0 : row.getScore()).append("/100\n");
+        sb.append("题目与回答：\n");
+        for (int index = 0; index < turns.size(); index++) {
+            InterviewMapper.TurnRow turn = turns.get(index);
+            sb.append(index + 1).append(". 题目：").append(turn.getQuestionSnapshot()).append("\n");
+            String answer = turn.getAnswerText();
+            if (answer != null && !answer.isBlank()) {
+                sb.append("   回答：").append(truncate(answer, 200)).append("\n");
+            } else {
+                sb.append("   回答：（未作答/超时）\n");
+            }
+        }
+        sb.append("\n请严格只输出一个 JSON 对象，不要输出任何其他文字，格式：");
+        sb.append("{\"dimensions\":[{\"dimension\":\"维度名\",\"score\":0到100的整数,\"comment\":\"简短评语\"}],");
+        sb.append("\"summary\":\"面向小白的复盘总结文本\"}。");
+        sb.append("维度 3 到 5 个，随面试模式动态变化（综合面试偏技术理解/表达清晰/逻辑条理/知识广度）。");
+        return sb.toString();
+    }
+
+    private ReviewResult parseAiReview(String reply, String mode, int score) {
+        try {
+            JsonNode root = objectMapper.readTree(extractJson(reply));
+            List<Map<String, Object>> dimensions = new ArrayList<>();
+            JsonNode dims = root.path("dimensions");
+            for (JsonNode dim : dims) {
+                if (dimensions.size() >= 6) break;
+                String name = dim.path("dimension").asText("");
+                if (name.isBlank()) continue;
+                int dimScore = clamp(dim.path("score").asInt(score), 0, 100);
+                String comment = dim.path("comment").asText("");
+                Map<String, Object> entry = new java.util.LinkedHashMap<>();
+                entry.put("dimension", name);
+                entry.put("score", dimScore);
+                entry.put("comment", comment);
+                dimensions.add(entry);
+            }
+            if (dimensions.isEmpty()) return ruleReview(mode, score);
+            String summary = root.path("summary").asText("");
+            if (summary.isBlank()) summary = ruleSummary(mode, score);
+            return new ReviewResult(objectMapper.writeValueAsString(dimensions), summary);
+        } catch (Exception ignored) {
+            return ruleReview(mode, score);
+        }
+    }
+
+    /** Rule-based fallback that still varies dimensions by interview mode. */
+    private ReviewResult ruleReview(String mode, int score) {
+        List<String> dims = switch (mode == null ? "" : mode) {
+            case "技术栈专项" -> List.of("技术深度", "实践能力", "架构理解");
+            case "简历专项" -> List.of("项目真实性", "技术匹配", "表达能力");
+            default -> List.of("技术理解", "表达清晰", "逻辑条理", "知识广度");
+        };
+        int[] offsets = {0, -5, -10, 5};
+        List<Map<String, Object>> dimensions = new ArrayList<>();
+        for (int index = 0; index < dims.size(); index++) {
+            Map<String, Object> entry = new java.util.LinkedHashMap<>();
+            entry.put("dimension", dims.get(index));
+            entry.put("score", clamp(score + offsets[index % offsets.length], 0, 100));
+            entry.put("comment", "由规则生成：结合得分与面试模式评估，接入 DeepSeek 后自动优化");
+            dimensions.add(entry);
+        }
+        try {
+            return new ReviewResult(objectMapper.writeValueAsString(dimensions), ruleSummary(mode, score));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            return new ReviewResult("[]", ruleSummary(mode, score));
+        }
+    }
+
+    private String ruleSummary(String mode, int score) {
+        String level = score >= 80 ? "表现优秀" : score >= 60 ? "基础扎实" : score >= 40 ? "有待加强" : "需要系统补基础";
+        return "（规则生成）本次" + (mode == null ? "综合面试" : mode) + "综合得分 " + score + " 分，" + level
+                + "。建议：回答先给结论再展开，用项目案例支撑每个知识点，超时未答的题目整理成文档反复练习。";
+    }
+
+    /** Strips markdown fences and trims to the first JSON object in the reply. */
+    private String extractJson(String reply) {
+        if (reply == null) return "{}";
+        String text = reply.trim();
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        if (start < 0 || end <= start) return "{}";
+        return text.substring(start, end + 1);
+    }
+
+    private String truncate(String value, int max) {
+        if (value == null) return "";
+        return value.length() <= max ? value : value.substring(0, max) + "…";
+    }
+
+    private int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    private record ReviewResult(String dimensionsJson, String summary) {}
 }

@@ -30,6 +30,17 @@ public class DeepSeekAiInterviewService implements AiInterviewService {
 
     @Override public boolean available() { return properties.getDeepseekApiKey() != null && !properties.getDeepseekApiKey().isBlank(); }
 
+    @Override
+    public String complete(String prompt) {
+        if (!available()) throw new IllegalStateException("DeepSeek API key is not configured");
+        return client.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("model", properties.getDeepseekModel(), "stream", false,
+                        "messages", new Object[]{Map.of("role", "user", "content", prompt)}))
+                .retrieve().bodyToMono(String.class)
+                .map(this::contentFromResponse)
+                .block(java.time.Duration.ofSeconds(60));
+    }
+
     @Override public void stream(String prompt, Consumer<String> onChunk, Runnable onComplete, Consumer<Throwable> onError) {
         if (!available()) { onError.accept(new IllegalStateException("DeepSeek API key is not configured")); return; }
         client.post().uri("/chat/completions").accept(MediaType.TEXT_EVENT_STREAM).contentType(MediaType.APPLICATION_JSON)
@@ -55,6 +66,17 @@ public class DeepSeekAiInterviewService implements AiInterviewService {
             return content.isTextual() ? content.asText() : null;
         } catch (Exception error) {
             throw new IllegalStateException("invalid DeepSeek stream event", error);
+        }
+    }
+
+    /** Extract the assistant message text from a non-streaming chat completion response. */
+    private String contentFromResponse(String payload) {
+        try {
+            JsonNode root = objectMapper.readTree(payload);
+            JsonNode content = root.path("choices").path(0).path("message").path("content");
+            return content.isTextual() ? content.asText() : null;
+        } catch (Exception error) {
+            throw new IllegalStateException("invalid DeepSeek response", error);
         }
     }
 }
