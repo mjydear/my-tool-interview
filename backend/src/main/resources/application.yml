@@ -1,0 +1,94 @@
+server:
+  port: ${SERVER_PORT:8080}
+spring:
+  application:
+    name: interview-assistant-backend
+  # MySQL DDL has one source of truth: infra/schema.sql. Compose mounts that
+  # file when creating the database; the application must never run a stale
+  # classpath schema script against an existing deployment.
+  sql:
+    init:
+      mode: never
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/interview_assistant?useSSL=false&serverTimezone=UTC&characterEncoding=utf8mb4}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:root}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+mybatis:
+  mapper-locations: classpath:/mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+app:
+  demo-mode: ${APP_DEMO_MODE:true}
+  bootstrap-admin:
+    # Production only. Set all three APP_BOOTSTRAP_ADMIN_* values explicitly.
+    enabled: ${APP_BOOTSTRAP_ADMIN_ENABLED:false}
+    email: ${APP_BOOTSTRAP_ADMIN_EMAIL:}
+    password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
+  session:
+    redis-enabled: ${SESSION_REDIS_ENABLED:false}
+  integrations:
+    # Keep all external integrations opt-in so APP_DEMO_MODE works offline.
+    kafka-enabled: ${KAFKA_ENABLED:false}
+    kafka-topic: ${KAFKA_TOPIC:interview-assistant.events}
+    elasticsearch-enabled: ${ELASTICSEARCH_ENABLED:false}
+    elasticsearch-url: ${ELASTICSEARCH_URL:http://localhost:9200}
+    elasticsearch-index: ${ELASTICSEARCH_INDEX:interview-content}
+    deepseek-enabled: ${DEEPSEEK_ENABLED:false}
+    deepseek-base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+    deepseek-api-key: ${DEEPSEEK_API_KEY:}
+    deepseek-model: ${DEEPSEEK_MODEL:deepseek-chat}
+    # Redisson distributed locking is opt-in; NoopDistributedLockService is
+    # active unless REDISSON_ENABLED=true.
+    redisson:
+      enabled: ${REDISSON_ENABLED:false}
+      address: ${REDISSON_ADDRESS:}
+      password: ${REDISSON_PASSWORD:}
+    # Canal TCP-to-Kafka bridge is opt-in and additionally requires
+    # KAFKA_ENABLED=true. The bridge writes to canal-kafka-topic, which must
+    # already exist because Kafka auto topic creation is disabled.
+    canal:
+      enabled: ${CANAL_ENABLED:false}
+      host: ${CANAL_HOST:localhost}
+      port: ${CANAL_PORT:11111}
+      destination: ${CANAL_DESTINATION:example}
+      username: ${CANAL_USERNAME:}
+      password: ${CANAL_PASSWORD:}
+      filter: ${CANAL_FILTER:.*\..*}
+      kafka-topic: ${CANAL_KAFKA_TOPIC:canal.changes}
+      batch-size: ${CANAL_BATCH_SIZE:100}
+      send-timeout-seconds: ${CANAL_SEND_TIMEOUT_SECONDS:10}
+    # SMTP outbound notifications are opt-in; NoopNotificationService is
+    # active unless SMTP_ENABLED=true (requires spring.mail.* credentials).
+    smtp:
+      enabled: ${SMTP_ENABLED:false}
+      from: ${SMTP_FROM:}
+  question-cache:
+    # Caffeine is local and safe in demo mode. Redis stays opt-in.
+    caffeine-enabled: ${QUESTION_CACHE_CAFFEINE_ENABLED:true}
+    redis-enabled: ${QUESTION_CACHE_REDIS_ENABLED:false}
+    ttl-seconds: ${QUESTION_CACHE_TTL_SECONDS:60}
+    maximum-size: ${QUESTION_CACHE_MAXIMUM_SIZE:1000}
+  outbox:
+    # Kafka relay is inactive until KAFKA_ENABLED=true.
+    enabled: ${OUTBOX_ENABLED:true}
+    fixed-delay-ms: ${OUTBOX_FIXED_DELAY_MS:5000}
+    batch-size: ${OUTBOX_BATCH_SIZE:50}
+    send-timeout-seconds: ${OUTBOX_SEND_TIMEOUT_SECONDS:10}
+  jwt:
+    secret: ${JWT_SECRET:change-me-in-production-change-me-in-production}
+    access-ttl-minutes: ${JWT_ACCESS_TTL_MINUTES:15}
+    remember-ttl-days: ${JWT_REMEMBER_TTL_DAYS:30}
+  oss:
+    endpoint: ${APP_OSS_ENDPOINT:}
+    access-key: ${APP_OSS_ACCESS_KEY:}
+    secret-key: ${APP_OSS_SECRET_KEY:}
+    bucket: ${APP_OSS_BUCKET:}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

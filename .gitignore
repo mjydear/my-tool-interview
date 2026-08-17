@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+target/
+
+# Build output
+frontend/dist/
+
+# Environment & secrets (never commit)
+.env
+.env.*
+!.env.example
+*.local
+
+# IDE / editors
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+
+# Logs & OS noise
+*.log
+*.pid
+.DS_Store
+Thumbs.db
+
+# Maven wrapper cache (kept out of source control)
+.mvn/wrapper/maven-wrapper.jar

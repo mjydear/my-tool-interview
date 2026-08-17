@@ -1,0 +1,246 @@
+name: interview-assistant
+
+services:
+  backend:
+    build:
+      context: ../backend
+    container_name: interview-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      # Kafka is part of the default deployment and its topic is provisioned
+      # before the outbox relay can start. Elasticsearch is deliberately not
+      # a dependency: it is an opt-in search profile.
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-interview_assistant}?useSSL=false&serverTimezone=UTC&characterEncoding=utf8mb4
+      DB_USERNAME: ${MYSQL_USER:-interview}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-change-me-app}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # Spring Boot's Redis password property; REDIS_PASSWORD alone is only
+      # consumed by the Redis container and would leave backend unauthenticated.
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SERVER_PORT: 8080
+      APP_DEMO_MODE: ${APP_DEMO_MODE:-false}
+      JWT_SECRET: ${JWT_SECRET:-change-me-jwt-secret-change-me-jwt-secret}
+      JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-15}
+      JWT_REMEMBER_TTL_DAYS: ${JWT_REMEMBER_TTL_DAYS:-30}
+      SESSION_REDIS_ENABLED: ${SESSION_REDIS_ENABLED:-true}
+      QUESTION_CACHE_CAFFEINE_ENABLED: ${QUESTION_CACHE_CAFFEINE_ENABLED:-true}
+      QUESTION_CACHE_REDIS_ENABLED: ${QUESTION_CACHE_REDIS_ENABLED:-true}
+      QUESTION_CACHE_TTL_SECONDS: ${QUESTION_CACHE_TTL_SECONDS:-60}
+      QUESTION_CACHE_MAXIMUM_SIZE: ${QUESTION_CACHE_MAXIMUM_SIZE:-1000}
+      KAFKA_ENABLED: ${KAFKA_ENABLED:-true}
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-interview-assistant.events}
+      OUTBOX_ENABLED: ${OUTBOX_ENABLED:-true}
+      OUTBOX_FIXED_DELAY_MS: ${OUTBOX_FIXED_DELAY_MS:-5000}
+      OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-50}
+      OUTBOX_SEND_TIMEOUT_SECONDS: ${OUTBOX_SEND_TIMEOUT_SECONDS:-10}
+      ELASTICSEARCH_ENABLED: ${ELASTICSEARCH_ENABLED:-false}
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      ELASTICSEARCH_INDEX: ${ELASTICSEARCH_INDEX:-interview-content}
+      DEEPSEEK_ENABLED: ${DEEPSEEK_ENABLED:-false}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      # Redisson distributed lock (opt-in; Noop lock otherwise).
+      REDISSON_ENABLED: ${REDISSON_ENABLED:-false}
+      # Canal TCP-to-Kafka bridge (opt-in; needs KAFKA_ENABLED=true too).
+      # CANAL_KAFKA_TOPIC reuses the provisioned outbox topic by default
+      # because Kafka auto topic creation is disabled.
+      CANAL_ENABLED: ${CANAL_ENABLED:-false}
+      CANAL_HOST: canal
+      CANAL_PORT: 11111
+      CANAL_DESTINATION: ${CANAL_DESTINATION:-example}
+      CANAL_USERNAME: ${CANAL_USERNAME:-}
+      CANAL_PASSWORD: ${CANAL_PASSWORD:-}
+      CANAL_KAFKA_TOPIC: ${CANAL_KAFKA_TOPIC:-${KAFKA_TOPIC:-interview-assistant.events}}
+      CANAL_BATCH_SIZE: ${CANAL_BATCH_SIZE:-100}
+      CANAL_SEND_TIMEOUT_SECONDS: ${CANAL_SEND_TIMEOUT_SECONDS:-10}
+      # SMTP notifications (opt-in; Noop notification otherwise).
+      SMTP_ENABLED: ${SMTP_ENABLED:-false}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SPRING_MAIL_HOST: ${SMTP_HOST:-}
+      SPRING_MAIL_PORT: ${SMTP_PORT:-587}
+      SPRING_MAIL_USERNAME: ${SMTP_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${SMTP_PASSWORD:-}
+      APP_BOOTSTRAP_ADMIN_ENABLED: ${APP_BOOTSTRAP_ADMIN_ENABLED:-false}
+      APP_BOOTSTRAP_ADMIN_EMAIL: ${APP_BOOTSTRAP_ADMIN_EMAIL:-}
+      APP_BOOTSTRAP_ADMIN_PASSWORD: ${APP_BOOTSTRAP_ADMIN_PASSWORD:-}
+      APP_OSS_ENDPOINT: ${APP_OSS_ENDPOINT:-}
+      APP_OSS_ACCESS_KEY: ${APP_OSS_ACCESS_KEY:-}
+      APP_OSS_SECRET_KEY: ${APP_OSS_SECRET_KEY:-}
+      APP_OSS_BUCKET: ${APP_OSS_BUCKET:-}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+
+  frontend:
+    build:
+      context: ../frontend
+    container_name: interview-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+
+  mysql:
+    image: mysql:8.0.39
+    container_name: interview-mysql
+    restart: unless-stopped
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --server-id=1
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --binlog-row-image=FULL
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-interview_assistant}
+      MYSQL_USER: ${MYSQL_USER:-interview}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change-me-app}
+      TZ: Asia/Shanghai
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: interview-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-change-me-redis}"]
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-change-me-redis}", "PING"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: bitnami/kafka:3.7.1
+    container_name: interview-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_CFG_NODE_ID: 1
+      KAFKA_CFG_PROCESS_ROLES: broker,controller
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CFG_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_CFG_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://${KAFKA_EXTERNAL_HOST:-localhost}:29092
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_CFG_NUM_PARTITIONS: 3
+      KAFKA_CFG_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_CFG_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_CFG_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_CFG_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_KRAFT_CLUSTER_ID: ${KAFKA_KRAFT_CLUSTER_ID:-abcdefghijklmnopqrstuv}
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+      TZ: Asia/Shanghai
+    ports:
+      - "${KAFKA_PORT:-29092}:29092"
+    volumes:
+      - kafka_data:/bitnami/kafka
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE stays false so topic creation is
+  # explicit and repeatable. The backend waits for this one-shot job.
+  kafka-init:
+    image: bitnami/kafka:3.7.1
+    container_name: interview-kafka-init
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-interview-assistant.events}
+      KAFKA_TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-3}
+    command:
+      - /bin/bash
+      - -ec
+      - |
+        kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+          --topic "$${KAFKA_TOPIC}" --partitions "$${KAFKA_TOPIC_PARTITIONS}" \
+          --replication-factor 1
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: interview-elasticsearch
+    restart: unless-stopped
+    profiles: ["search"]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      bootstrap.memory_lock: "true"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
+      TZ: Asia/Shanghai
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "${ELASTICSEARCH_PORT:-9200}:9200"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 45s
+
+  canal:
+    image: canal/canal-server:v1.1.8
+    container_name: interview-canal
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "${CANAL_PORT:-11111}:11111"
+    volumes:
+      - canal_data:/home/admin/canal-server/logs
+      - ./canal/conf/canal.properties:/home/admin/canal-server/conf/canal.properties:ro
+      - ./canal/conf/example/instance.properties:/home/admin/canal-server/conf/example/instance.properties:ro
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/11111' >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  mysql_data:
+  redis_data:
+  kafka_data:
+  elasticsearch_data:
+  canal_data:
