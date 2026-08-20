@@ -338,6 +338,7 @@ public class QuestionService {
             Map<String, Object> metadata = new java.util.LinkedHashMap<>();
             metadata.put("difficulty", question.difficulty());
             metadata.put("ownerId", question.ownerId());
+            metadata.put("title", question.title());
             index.upsert("question", String.valueOf(question.id()), question.title() + "\n"
                             + question.answer() + "\n" + question.explanation(),
                     metadata);

@@ -6,7 +6,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -24,5 +26,30 @@ public class ElasticsearchVectorIndexService implements VectorIndexService {
     }
     @Override public void delete(String type, String id) {
         try { client.delete(r -> r.index(properties.getElasticsearchIndex()).id(type + ":" + id)); } catch (IOException ignored) { }
+    }
+
+    /** BM25 full-text search on the indexed text field, filtered by document type. */
+    @Override
+    public List<Map<String, Object>> search(String type, String query, int limit) {
+        try {
+            var response = client.search(s -> s
+                    .index(properties.getElasticsearchIndex())
+                    .query(q -> q.bool(b -> b
+                            .must(m -> m.match(mt -> mt.field("text").query(query)))
+                            .filter(f -> f.term(t -> t.field("type").value(type)))))
+                    .size(Math.max(1, Math.min(limit, 50))), Map.class);
+            List<Map<String, Object>> hits = new ArrayList<>();
+            for (var hit : response.hits().hits()) {
+                if (hit.source() instanceof Map<?, ?> source) {
+                    Map<String, Object> entry = new HashMap<>((Map<String, Object>) source);
+                    entry.put("_id", hit.id());
+                    entry.put("_score", hit.score());
+                    hits.add(entry);
+                }
+            }
+            return hits;
+        } catch (IOException | RuntimeException ignored) {
+            return List.of();
+        }
     }
 }

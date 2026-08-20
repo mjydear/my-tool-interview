@@ -269,6 +269,19 @@ export async function fetchInterviews() { return apiRequest<any[]>('/interviews'
 export async function resumeInterviewApi(interviewId: string | number) { return apiRequest<any>(`/interviews/${interviewId}`) }
 export async function fetchProgress() { try { return await apiRequest<any[]>('/progress') } catch { return [] } }
 
+export type SearchResults = { questions: any[]; knowledge: Tech[] }
+
+/** Full-text search: approved public questions (Elasticsearch) + technology knowledge (MySQL). */
+export async function searchAll(q: string): Promise<SearchResults> {
+  try {
+    const data = await apiRequest<any>(`/search?q=${encodeURIComponent(q)}`)
+    return {
+      questions: Array.isArray(data?.questions) ? data.questions.map((item: any) => ({ ...item, difficulty: difficultyFromApi(item?.difficulty) })) : [],
+      knowledge: Array.isArray(data?.knowledge) ? data.knowledge.map(techFromApi) : [],
+    }
+  } catch { return { questions: [], knowledge: [] } }
+}
+
 export type ResumeUpload = { id: number | string; fileName: string; text: string }
 
 /** Uploads a text PDF resume. The backend extracts its text (OSS upload optional). */

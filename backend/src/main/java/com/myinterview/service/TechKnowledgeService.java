@@ -111,6 +111,26 @@ public class TechKnowledgeService {
         return toModel(row);
     }
 
+    /** Keyword search across the small published curriculum (name/category/summary/content). */
+    public List<Models.TechKnowledge> search(String keyword, int limit) {
+        if (keyword == null || keyword.isBlank()) return List.of();
+        String lower = keyword.trim().toLowerCase(java.util.Locale.ROOT);
+        return list().stream()
+                .filter(item -> matches(item, lower))
+                .limit(Math.max(1, Math.min(limit, 50)))
+                .toList();
+    }
+
+    private boolean matches(Models.TechKnowledge item, String lower) {
+        return contains(item.name(), lower) || contains(item.category(), lower)
+                || contains(item.summary(), lower) || contains(item.beginnerContent(), lower)
+                || contains(item.projectUsage(), lower);
+    }
+
+    private boolean contains(String value, String lower) {
+        return value != null && value.toLowerCase(java.util.Locale.ROOT).contains(lower);
+    }
+
     private Models.TechKnowledge toModel(TechKnowledgeMapper.TechKnowledgeRow row) {
         return new Models.TechKnowledge(row.getId(), row.getSlug(), row.getName(), row.getCategory(),
                 row.getSummary(), row.getBeginnerContent(), row.getProjectUsage(), relatedSlugs(row.getRelatedSlugs()),

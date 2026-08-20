@@ -25,5 +25,8 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 
+# Scratch / temp
+.scratch/
+
 # Maven wrapper cache (kept out of source control)
 .mvn/wrapper/maven-wrapper.jar

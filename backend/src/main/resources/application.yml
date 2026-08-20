@@ -9,6 +9,13 @@ spring:
   sql:
     init:
       mode: never
+  autoconfigure:
+    exclude:
+      # Only create the Elasticsearch client when app.integrations.elasticsearch-enabled
+      # is true (see IntegrationConfig). The Boot defaults would probe localhost:9200
+      # and mark health DOWN even when the search integration is intentionally off.
+      - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchRestClientAutoConfiguration
+      - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchClientAutoConfiguration
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/interview_assistant?useSSL=false&serverTimezone=UTC}
     username: ${DB_USERNAME:root}
@@ -92,9 +99,3 @@ management:
     web:
       exposure:
         include: health,info,metrics
-  health:
-    # Elasticsearch is opt-in; without a running instance its health probe
-    # would mark the whole application DOWN. Re-enable when the search
-    # profile is actually deployed.
-    elasticsearch:
-      enabled: ${ELASTICSEARCH_HEALTH_ENABLED:false}
