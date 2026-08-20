@@ -184,7 +184,7 @@ CREATE TABLE IF NOT EXISTS interviews (
   -- interview per user even if more than one backend instance is running.
   active_user_id BIGINT GENERATED ALWAYS AS (
     CASE WHEN status = 'IN_PROGRESS' THEN user_id ELSE NULL END
-  ) STORED,
+  ) VIRTUAL,
   KEY idx_interviews_user_status (user_id, status),
   KEY idx_interviews_user_time (user_id, started_at),
   UNIQUE KEY uk_interviews_one_active_user (active_user_id),
@@ -245,7 +245,7 @@ SET @active_user_id_exists := (
 );
 SET @active_user_id_sql := IF(
   @active_user_id_exists = 0,
-  'ALTER TABLE interviews ADD COLUMN active_user_id BIGINT GENERATED ALWAYS AS (CASE WHEN status = ''IN_PROGRESS'' THEN user_id ELSE NULL END) STORED',
+  'ALTER TABLE interviews ADD COLUMN active_user_id BIGINT GENERATED ALWAYS AS (CASE WHEN status = ''IN_PROGRESS'' THEN user_id ELSE NULL END) VIRTUAL',
   'SELECT 1'
 );
 PREPARE active_user_id_stmt FROM @active_user_id_sql;
