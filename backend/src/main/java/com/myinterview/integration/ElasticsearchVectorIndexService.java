@@ -25,7 +25,13 @@ public class ElasticsearchVectorIndexService implements VectorIndexService {
         } catch (IOException ignored) { }
     }
     @Override public void delete(String type, String id) {
-        try { client.delete(r -> r.index(properties.getElasticsearchIndex()).id(type + ":" + id)); } catch (IOException ignored) { }
+        try { client.delete(r -> r.index(properties.getElasticsearchIndex()).id(type + ":" + id)); }
+        catch (IOException ignored) { }
+        catch (co.elastic.clients.elasticsearch._types.ElasticsearchException error) {
+            // Deleting from an index (or a document) that does not exist yet is a no-op:
+            // a fresh deployment must not fail a question write just because the
+            // index has never been created (the delete API does not auto-create).
+        }
     }
 
     /** BM25 full-text search on the indexed text field, filtered by document type. */

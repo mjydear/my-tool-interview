@@ -47,4 +47,11 @@ public class QuestionController {
     public Models.Question review(@PathVariable Long id, @Valid @RequestBody ReviewRequest r) {
         return service.review(id, r.status(), r.comment());
     }
+
+    /** Re-indexes every approved public question (after enabling search or an outage). */
+    @PreAuthorize("hasRole('ADMIN')")
+    @PostMapping("/reindex")
+    public java.util.Map<String, Object> reindex() {
+        return java.util.Map.of("indexed", service.reindexPublic());
+    }
 }

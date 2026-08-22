@@ -258,6 +258,18 @@ public class QuestionService {
         return question;
     }
 
+    /**
+     * Re-indexes every approved public question (used after enabling search or
+     * after an index outage). Returns how many questions were written.
+     */
+    public int reindexPublic() {
+        List<Models.Question> approved = demoMode
+                ? demoData.values().stream().filter(this::isPublic).toList()
+                : mapper.findVisible(null, true).stream().map(this::toModel).toList();
+        approved.forEach(this::syncSearchIndex);
+        return approved.size();
+    }
+
     private Models.Question requireOwned(Long id, Long ownerId) {
         requireQuestionId(id);
         requireOwnerId(ownerId);
