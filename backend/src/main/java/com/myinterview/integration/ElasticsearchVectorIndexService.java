@@ -14,6 +14,7 @@ import java.util.Map;
 @Service
 @ConditionalOnProperty(prefix = "app.integrations", name = "elasticsearch-enabled", havingValue = "true")
 public class ElasticsearchVectorIndexService implements VectorIndexService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ElasticsearchVectorIndexService.class);
     private final ElasticsearchClient client;
     private final IntegrationProperties properties;
     public ElasticsearchVectorIndexService(ElasticsearchClient client, IntegrationProperties properties) { this.client = client; this.properties = properties; }
@@ -22,15 +23,20 @@ public class ElasticsearchVectorIndexService implements VectorIndexService {
             Map<String, Object> doc = new HashMap<>(metadata == null ? Map.of() : metadata);
             doc.put("type", type); doc.put("text", text);
             client.index(r -> r.index(properties.getElasticsearchIndex()).id(type + ":" + id).document(doc));
-        } catch (IOException ignored) { }
+        } catch (IOException error) {
+            log.warn("es upsert failed for type {} id {}", type, id, error);
+        }
     }
     @Override public void delete(String type, String id) {
         try { client.delete(r -> r.index(properties.getElasticsearchIndex()).id(type + ":" + id)); }
-        catch (IOException ignored) { }
+        catch (IOException error) {
+            log.warn("es delete failed for type {} id {}", type, id, error);
+        }
         catch (co.elastic.clients.elasticsearch._types.ElasticsearchException error) {
             // Deleting from an index (or a document) that does not exist yet is a no-op:
             // a fresh deployment must not fail a question write just because the
             // index has never been created (the delete API does not auto-create).
+            log.debug("es delete skipped: index or document not found for type {} id {}", type, id);
         }
     }
 
@@ -54,7 +60,8 @@ public class ElasticsearchVectorIndexService implements VectorIndexService {
                 }
             }
             return hits;
-        } catch (IOException | RuntimeException ignored) {
+        } catch (IOException | RuntimeException error) {
+            log.warn("es search failed", error);
             return List.of();
         }
     }

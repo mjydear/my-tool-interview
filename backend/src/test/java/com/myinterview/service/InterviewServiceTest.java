@@ -16,7 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -28,6 +30,7 @@ class InterviewServiceTest {
     private static final Long USER_ID = 42L;
 
     private InterviewService service;
+    private ProgressService progress;
 
     @BeforeEach
     void setUp() {
@@ -35,11 +38,26 @@ class InterviewServiceTest {
         InterviewMapper mapper = mock(InterviewMapper.class);
         AiInterviewService ai = mock(AiInterviewService.class);
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+        progress = mock(ProgressService.class);
+        TechKnowledgeService knowledge = mock(TechKnowledgeService.class);
 
-        service = new InterviewService(questions, mapper, ai, new ObjectMapper(), transactionManager, true);
+        service = new InterviewService(questions, mapper, ai, new ObjectMapper(),
+                transactionManager, progress, knowledge, true);
 
         // Demo mode only needs a deterministic question pool with >= 3 entries.
         when(questions.list(anyLong(), anyBoolean())).thenReturn(questionPool());
+        when(questions.require(anyLong())).thenAnswer(invocation ->
+                questionPool().stream()
+                        .filter(question -> question.id().equals(invocation.getArgument(0)))
+                        .findFirst()
+                        .orElse(null));
+        when(knowledge.list()).thenReturn(List.of(
+                new Models.TechKnowledge(2L, "spring-boot", "Spring Boot", "后端框架",
+                        "summary", "content", "usage", List.of(), 30),
+                new Models.TechKnowledge(4L, "redis", "Redis", "缓存",
+                        "summary", "content", "usage", List.of(), 90),
+                new Models.TechKnowledge(5L, "kafka", "Apache Kafka", "消息队列",
+                        "summary", "content", "usage", List.of(), 120)));
     }
 
     private List<Models.Question> questionPool() {
@@ -90,6 +108,10 @@ class InterviewServiceTest {
         assertEquals(10, completed.currentIndex());
         assertNotNull(completed.scoreDimensions());
         assertNotNull(completed.summary());
+
+        // Completing an interview updates learning progress for the matched
+        // technologies: tags "spring"/"redis"/"kafka" map to the slug set.
+        verify(progress).recordInterview(eq(USER_ID), eq(List.of("spring-boot", "redis", "kafka")), eq(50), eq(5));
     }
 
     @Test

@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 @ConditionalOnProperty(prefix = "app.integrations", name = "kafka-enabled", havingValue = "true")
 public class KafkaOutboxRelay {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(KafkaOutboxRelay.class);
     private final OutboxEventMapper outbox;
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper objectMapper;
@@ -68,7 +69,8 @@ public class KafkaOutboxRelay {
             kafka.send(properties.getKafkaTopic(), String.valueOf(event.getAggregateId()), envelope(event))
                     .get(sendTimeout.toMillis(), TimeUnit.MILLISECONDS);
             return true;
-        } catch (Exception ignored) {
+        } catch (Exception error) {
+            log.warn("kafka relay failed for event {}", event.getId(), error);
             return false;
         }
     }

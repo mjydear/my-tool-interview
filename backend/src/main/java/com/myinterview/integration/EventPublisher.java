@@ -16,6 +16,7 @@ public interface EventPublisher {
     @Service
     @ConditionalOnProperty(prefix = "app.integrations", name = "kafka-enabled", havingValue = "true")
     class KafkaEventPublisher implements EventPublisher {
+        private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(KafkaEventPublisher.class);
         private final KafkaTemplate<String, String> kafka;
         private final ObjectMapper mapper;
         private final IntegrationProperties properties;
@@ -25,7 +26,10 @@ public interface EventPublisher {
         @Override public void publish(String type, Map<String, Object> payload) {
             try {
                 kafka.send(properties.getKafkaTopic(), mapper.writeValueAsString(Map.of("type", type, "payload", payload)));
-            } catch (JsonProcessingException ignored) { /* keep API available in demo mode */ }
+            } catch (JsonProcessingException error) {
+                /* keep API available in demo mode */
+                log.warn("kafka publish failed for event type {}", type, error);
+            }
         }
     }
 

@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 @Service
 public class ResumeService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ResumeService.class);
     public record Resume(Long id, Long userId, String fileName, String text, String objectKey) {}
     private final Map<Long, Resume> demoData = new ConcurrentHashMap<>();
     private final AtomicLong demoIds = new AtomicLong();
@@ -127,9 +128,10 @@ public class ResumeService {
         if (objectKey == null) return;
         try {
             oss.delete(objectKey);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException error) {
             // Preserve the database error as the actionable failure.  Operators
             // can find a rare orphan by its resumes/{userId}/ UUID prefix.
+            log.warn("failed to clean up orphaned OSS object after failed resume insert: {}", objectKey, error);
         }
     }
 

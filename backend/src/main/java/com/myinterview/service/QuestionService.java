@@ -36,6 +36,7 @@ import java.util.regex.Pattern;
  */
 @Service
 public class QuestionService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(QuestionService.class);
     private static final String DRAFT = "DRAFT";
     private static final String PENDING = "PENDING";
     private static final String APPROVED = "APPROVED";
@@ -341,8 +342,14 @@ public class QuestionService {
     }
 
     private void afterWrite(Models.Question question) {
-        cache.invalidateQuestion(question.id());
-        syncSearchIndex(question);
+        try {
+            cache.invalidateQuestion(question.id());
+            syncSearchIndex(question);
+        } catch (RuntimeException error) {
+            // Post-write cache invalidation and search-index sync are best-effort
+            // side effects; a failure must not fail the already-committed write.
+            log.warn("post-write cache/index sync failed for question {}", question.id(), error);
+        }
     }
 
     private void syncSearchIndex(Models.Question question) {

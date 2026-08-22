@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 @ConditionalOnExpression("${app.integrations.canal.enabled:false} && ${app.integrations.kafka-enabled:false}")
 public class CanalKafkaBridge implements SmartLifecycle {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(CanalKafkaBridge.class);
     private final KafkaTemplate<String, String> kafka;
     private final ObjectMapper mapper;
     private final String host;
@@ -122,9 +123,11 @@ public class CanalKafkaBridge implements SmartLifecycle {
                 current.rollback();
                 while (running.get() && !Thread.currentThread().isInterrupted()) relayNext(current);
             } catch (CanalClientException error) {
+                log.warn("canal connection failed, retrying", error);
                 disconnectQuietly();
                 awaitReconnect();
             } catch (RuntimeException error) {
+                log.warn("canal consume error, retrying", error);
                 disconnectQuietly();
                 awaitReconnect();
             }

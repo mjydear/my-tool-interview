@@ -26,6 +26,7 @@ import java.util.function.Supplier;
  */
 @Service
 public class QuestionCache {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(QuestionCache.class);
     private static final String PREFIX = "interview:questions:";
     private static final String VERSION_KEY = PREFIX + "version";
 
@@ -106,8 +107,9 @@ public class QuestionCache {
         try {
             redis.delete(questionKey);
             redis.opsForValue().increment(VERSION_KEY);
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException error) {
             // Redis is an optimization. The local version still prevents stale local lists.
+            log.debug("redis invalidation failed for question {}", id, error);
         }
     }
 
@@ -119,7 +121,8 @@ public class QuestionCache {
             redis.opsForValue().setIfAbsent(VERSION_KEY, "1");
             String initialized = redis.opsForValue().get(VERSION_KEY);
             return initialized == null ? String.valueOf(localVersion.get()) : initialized;
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException error) {
+            log.debug("redis cache version lookup failed, falling back to local version", error);
             return String.valueOf(localVersion.get());
         }
     }
@@ -129,7 +132,8 @@ public class QuestionCache {
         try {
             String json = redis.opsForValue().get(key);
             return json == null ? null : objectMapper.readValue(json, new TypeReference<List<Models.Question>>() { });
-        } catch (RuntimeException | JsonProcessingException ignored) {
+        } catch (RuntimeException | JsonProcessingException error) {
+            log.debug("redis list read failed for key {}", key, error);
             return null;
         }
     }
@@ -139,7 +143,8 @@ public class QuestionCache {
         try {
             String json = redis.opsForValue().get(key);
             return json == null ? null : objectMapper.readValue(json, Models.Question.class);
-        } catch (RuntimeException | JsonProcessingException ignored) {
+        } catch (RuntimeException | JsonProcessingException error) {
+            log.debug("redis question read failed for key {}", key, error);
             return null;
         }
     }
@@ -148,8 +153,9 @@ public class QuestionCache {
         if (!redisEnabled) return;
         try {
             redis.opsForValue().set(key, objectMapper.writeValueAsString(value), ttl);
-        } catch (RuntimeException | JsonProcessingException ignored) {
+        } catch (RuntimeException | JsonProcessingException error) {
             // Cache writes must never turn a successful question operation into an outage.
+            log.debug("redis write failed for key {}", key, error);
         }
     }
 

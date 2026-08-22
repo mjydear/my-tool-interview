@@ -15,8 +15,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -48,6 +51,8 @@ public class InterviewService {
     private static final int DEADLINE_INTERMEDIATE_SECONDS = 180;
     private static final int DEADLINE_ADVANCED_SECONDS = 300;
     private static final int SWEEP_BATCH_SIZE = 100;
+    /** Progress bucket used when no question tag matches a known technology slug. */
+    private static final String GENERIC_TECH_SLUG = "综合";
 
     private final Map<Long, Models.Interview> demoData = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, Object> demoUserLocks = new ConcurrentHashMap<>();
@@ -57,17 +62,22 @@ public class InterviewService {
     private final InterviewMapper mapper;
     private final AiInterviewService ai;
     private final ObjectMapper objectMapper;
+    private final ProgressService progress;
+    private final TechKnowledgeService knowledge;
     private final boolean demoMode;
     private final TransactionTemplate transactions;
 
     public InterviewService(QuestionService questions, InterviewMapper mapper,
                             AiInterviewService ai, ObjectMapper objectMapper,
                             PlatformTransactionManager transactionManager,
+                            ProgressService progress, TechKnowledgeService knowledge,
                             @Value("${app.demo-mode:true}") boolean demoMode) {
         this.questions = questions;
         this.mapper = mapper;
         this.ai = ai;
         this.objectMapper = objectMapper;
+        this.progress = progress;
+        this.knowledge = knowledge;
         this.demoMode = demoMode;
         this.transactions = new TransactionTemplate(transactionManager);
     }
@@ -308,6 +318,10 @@ public class InterviewService {
         if (mapper.complete(row.getId(), userId, score, turns.size(), now, now) != 1) {
             throw new IllegalStateException("interview state changed; reload and try again");
         }
+        // Learning progress updates inside the same transaction; a failure here
+        // must never block interview completion, so it is swallowed like review
+        // generation failures.
+        recordProgressSafely(userId, score, turns, submittedIndex, submittedAnswer);
     }
 
     private void expirePersistentInterviews() {
@@ -454,6 +468,9 @@ public class InterviewService {
                 interview.createdAt(), now);
         demoData.put(completed.id(), completed);
         demoOpenedAt.remove(completed.id());
+        // Demo mode mirrors the persistent completion point: progress tracking
+        // must never block completion, so failures are swallowed.
+        recordProgressSafelyDemo(completed.userId(), score, turns);
         return completed;
     }
 
@@ -535,6 +552,102 @@ public class InterviewService {
                 .filter(turn -> turn.answer() != null && !turn.answer().isBlank())
                 .count();
         return Math.min(100, answered * 100 / turns.size());
+    }
+
+    private int answeredCount(List<InterviewMapper.TurnRow> turns, int submittedIndex, String submittedAnswer) {
+        int answered = 0;
+        for (int index = 0; index < turns.size(); index++) {
+            String answer = index == submittedIndex ? submittedAnswer : turns.get(index).getAnswerText();
+            if (answer != null && !answer.isBlank()) answered++;
+        }
+        return answered;
+    }
+
+    /**
+     * Best-effort learning-progress recording after a persistent completion.
+     * Runs inside the state-transition transaction but never fails it: every
+     * failure is caught and logged as a no-op, mirroring review generation.
+     */
+    private void recordProgressSafely(Long userId, int score, List<InterviewMapper.TurnRow> turns,
+                                      int submittedIndex, String submittedAnswer) {
+        try {
+            List<String> techSlugs = resolveTechSlugs(turns.stream().map(InterviewMapper.TurnRow::getQuestionId).toList());
+            progress.recordInterview(userId, techSlugs, score, answeredCount(turns, submittedIndex, submittedAnswer));
+        } catch (RuntimeException ignored) {
+            // Progress tracking must never break interview completion.
+        }
+    }
+
+    /** Best-effort learning-progress recording after a demo completion. */
+    private void recordProgressSafelyDemo(Long userId, int score, List<Models.InterviewTurn> turns) {
+        try {
+            List<String> techSlugs = resolveTechSlugs(turns.stream().map(Models.InterviewTurn::questionId).toList());
+            int answered = (int) turns.stream()
+                    .filter(turn -> turn.answer() != null && !turn.answer().isBlank())
+                    .count();
+            progress.recordInterview(userId, techSlugs, score, answered);
+        } catch (RuntimeException ignored) {
+            // Progress tracking must never break interview completion.
+        }
+    }
+
+    /**
+     * Maps the interview's question ids to technology slugs: each question's
+     * tags (a JSON string array) are matched against the published
+     * {@code tech_knowledge} slug set. Unmatched interviews fall back to a
+     * single generic slug so the overview page always has a data source.
+     */
+    private List<String> resolveTechSlugs(List<Long> questionIds) {
+        Set<String> knownSlugs = new LinkedHashSet<>();
+        for (Models.TechKnowledge item : knowledge.list()) {
+            if (item.slug() != null && !item.slug().isBlank()) {
+                knownSlugs.add(item.slug().toLowerCase(Locale.ROOT));
+            }
+        }
+        Set<String> matched = new LinkedHashSet<>();
+        for (Long questionId : questionIds) {
+            if (questionId == null) continue;
+            Models.Question question;
+            try {
+                question = questions.require(questionId);
+            } catch (RuntimeException ignored) {
+                continue; // a deleted question must not block progress tracking
+            }
+            if (question == null) continue;
+            for (String tag : parseTags(question.tags())) {
+                String slug = matchSlug(tag, knownSlugs);
+                if (slug != null) matched.add(slug);
+            }
+        }
+        if (matched.isEmpty()) matched.add(GENERIC_TECH_SLUG);
+        return List.copyOf(matched);
+    }
+
+    /** Exact slug match, plus tag-as-prefix (e.g. tag "spring" hits slug "spring-boot"). */
+    private String matchSlug(String tag, Set<String> knownSlugs) {
+        if (tag == null || tag.isBlank()) return null;
+        String lower = tag.trim().toLowerCase(Locale.ROOT);
+        if (knownSlugs.contains(lower)) return lower;
+        for (String slug : knownSlugs) {
+            if (slug.startsWith(lower + "-")) return slug;
+        }
+        return null;
+    }
+
+    /** Parses the questions.tags JSON string array; malformed or missing tags yield no matches. */
+    private List<String> parseTags(String tagsJson) {
+        if (tagsJson == null || tagsJson.isBlank()) return List.of();
+        try {
+            JsonNode node = objectMapper.readTree(tagsJson);
+            if (!node.isArray()) return List.of();
+            List<String> tags = new ArrayList<>();
+            for (JsonNode item : node) {
+                if (item.isTextual()) tags.add(item.asText());
+            }
+            return tags;
+        } catch (Exception ignored) {
+            return List.of();
+        }
     }
 
     private void requireInProgress(InterviewMapper.InterviewRow row) {
