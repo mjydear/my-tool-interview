@@ -6,6 +6,19 @@
 
 > 本 README 是一份"能力包装"文档：把已实现的技术能力翻译成面试官/简历筛选者能快速看懂的内容。**全部内容基于真实代码，不夸大**；尚未点亮的能力（Kafka/Canal/DeepSeek key/OSS 等）在文末"已知限制与演进方向"中如实标注。
 
+![工作台总览（demo 模式运行截图）](docs/screenshots/overview.png)
+
+## 目录
+
+- [技术栈（徽章式清单）](#技术栈徽章式清单)
+- [亮点速览](#亮点速览每条都可展开讲)
+- [架构总览](#架构总览)
+- [核心设计决策](#核心设计决策为什么这么做)
+- [目录结构](#目录结构)
+- [怎么跑](#怎么跑)
+- [API 一览](#api-一览)
+- [已知限制与演进方向](#已知限制与演进方向如实标注)
+
 ---
 
 ## 技术栈（徽章式清单）
@@ -185,6 +198,21 @@ mvn spring-boot:run          # 默认 APP_DEMO_MODE=true，全内存离线可跑
 cd backend
 mvn test     # 17 个 JUnit 5 + Mockito 单元测试，全绿
 ```
+
+---
+
+## API 一览
+
+公开（免登录）：`GET /api/knowledge`、`GET /api/knowledge/{slug}`、`GET /api/search?q=`、`GET /actuator/health`。
+
+| 模块 | 端点 |
+| --- | --- |
+| 认证 | `POST /api/auth/register` · `POST /api/auth/login` · `POST /api/auth/refresh` · `POST /api/auth/logout` |
+| 题库 | `GET/POST /api/questions` · `POST /api/questions/import` · `PUT /api/questions/{id}` · `POST /api/questions/{id}/publish` · `GET /api/questions/pending`(ADMIN) · `POST /api/questions/{id}/review`(ADMIN) · `POST /api/questions/reindex`(ADMIN) |
+| 面试 | `GET/POST /api/interviews` · `GET /api/interviews/{id}`（恢复） · `POST /api/interviews/{id}/answers` · `POST /api/interviews/{id}/finish` · `POST /api/interviews/{id}/abandon` |
+| 学习进度 | `GET /api/progress` · `GET /api/progress/{technology}` · `POST /api/progress/{technology}` |
+| 简历 | `POST /api/resumes`（multipart PDF） · `GET/DELETE /api/resumes/{id}` |
+| AI | `GET /api/ai/status` · `POST /api/ai/stream`（SSE，DeepSeek 或 demo 降级） |
 
 ---
 
