@@ -5,6 +5,9 @@ target/
 # Build output
 frontend/dist/
 
+# Vite cache
+.vite/
+
 # Environment & secrets (never commit)
 .env
 .env.*
