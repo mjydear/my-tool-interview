@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.myinterview.cache.QuestionCache;
 import com.myinterview.domain.Models;
 import com.myinterview.integration.EventPublisher;
+import com.myinterview.integration.NotificationService;
 import com.myinterview.integration.VectorIndexService;
 import com.myinterview.repository.QuestionMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -57,6 +58,8 @@ public class QuestionService {
     private final OutboxEventService outbox;
     private final TransactionTemplate transactions;
     private final ObjectMapper objectMapper;
+    private final NotificationService notification;
+    private final UserService userService;
 
     public QuestionService(QuestionMapper mapper,
                            @Value("${app.demo-mode:true}") boolean demoMode,
@@ -65,7 +68,9 @@ public class QuestionService {
                            QuestionCache cache,
                            OutboxEventService outbox,
                            PlatformTransactionManager transactionManager,
-                           ObjectMapper objectMapper) {
+                           ObjectMapper objectMapper,
+                           NotificationService notification,
+                           UserService userService) {
         this.mapper = mapper;
         this.demoMode = demoMode;
         this.events = events;
@@ -74,6 +79,8 @@ public class QuestionService {
         this.outbox = outbox;
         this.transactions = new TransactionTemplate(transactionManager);
         this.objectMapper = objectMapper;
+        this.notification = notification;
+        this.userService = userService;
         if (demoMode) {
             seedDemo(null, "What is Spring Boot?", "Spring Boot simplifies Spring application setup.", "Auto configuration, starters and embedded servers.", "BEGINNER");
             seedDemo(null, "What Redis data structures do you know?", "String, Hash, List, Set and ZSet.", "Use them for caching, counters and locks.", "INTERMEDIATE");
@@ -245,6 +252,7 @@ public class QuestionService {
             });
         }
         afterWrite(reviewed);
+        notifyReviewResult(reviewed);
         return reviewed;
     }
 
@@ -350,6 +358,50 @@ public class QuestionService {
             // side effects; a failure must not fail the already-committed write.
             log.warn("post-write cache/index sync failed for question {}", question.id(), error);
         }
+    }
+
+    /**
+     * Notifies the question author about the review outcome. Runs after the
+     * review transaction has committed (afterWrite), so a failed send can never
+     * roll back an already-applied review; like afterWrite it is best-effort.
+     * The demo mode and the SMTP-disabled profile both inject a Noop
+     * implementation, so this call is safe even when no mail backend exists.
+     */
+    private void notifyReviewResult(Models.Question reviewed) {
+        try {
+            String recipient = ownerEmail(reviewed);
+            if (recipient == null) {
+                log.debug("no email on file for question owner {}, skipping review notification", reviewed.ownerId());
+                return;
+            }
+            boolean approved = APPROVED.equals(reviewed.reviewStatus());
+            String subject = approved
+                    ? "【题目审核】您的题目《" + reviewed.title() + "》已通过审核"
+                    : "【题目审核】您的题目《" + reviewed.title() + "》未通过审核";
+            notification.sendEmail(recipient, subject, reviewEmailText(reviewed, approved));
+        } catch (RuntimeException error) {
+            log.warn("review notification failed for question {}", reviewed.id(), error);
+        }
+    }
+
+    private String ownerEmail(Models.Question question) {
+        if (question.ownerId() == null) return null;
+        Models.User owner = userService.find(question.ownerId());
+        return owner == null ? null : owner.email();
+    }
+
+    private String reviewEmailText(Models.Question reviewed, boolean approved) {
+        StringBuilder text = new StringBuilder();
+        text.append("您好：\n\n");
+        text.append("您在题库中提交的题目《").append(reviewed.title()).append("》");
+        text.append(approved
+                ? "已通过审核，现已公开到公共题库。\n\n"
+                : "未通过审核，请根据下面的意见修改后重新提交审核。\n\n");
+        if (reviewed.reviewComment() != null && !reviewed.reviewComment().isBlank()) {
+            text.append("审核意见：").append(reviewed.reviewComment()).append("\n\n");
+        }
+        text.append("—— 面试训练工作台");
+        return text.toString();
     }
 
     private void syncSearchIndex(Models.Question question) {

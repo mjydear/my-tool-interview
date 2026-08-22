@@ -22,9 +22,12 @@
 | AI 接口 | ✅ | DeepSeek 流式 SSE `/api/ai/stream` + 非流式 complete；未配置 key 时 Demo 降级（确定性文本） |
 | 简历 | ✅ | PDFBox 文本提取（拒绝扫描版）；元数据 + 提取文本入库 |
 | 运维 | ✅ | Actuator health/info/metrics（db/redis/es 探针）；`APP_DEMO_MODE=true` 全内存离线可跑 |
-| 测试 | ✅ | 17 个 JUnit 5 + Mockito 单元测试（面试状态机 5 / 审核流 5 / 用户认证 3 / JWT 4），`mvn test` 全绿；JDK24 兼容（mock-maker-subclass + jdk.attach.allowAttachSelf） |
+| 测试 | ✅ | 24 个 JUnit 5 + Mockito 单元测试（面试状态机 9 / 审核流 8 / 用户认证 3 / JWT 4），`mvn test` 全绿；JDK24 兼容（mock-maker-subclass + jdk.attach.allowAttachSelf） |
 | 前端工作台 | ✅ | React + TS + Vite：登录/注册/演示登录、题库/导入/编辑、模拟面试（模式/难度/10 题/语音输入）、复盘、历史、管理后台（审核/驳回原因）、搜索、主题持久化、本地收藏；vite proxy `/api` 联调 |
-| 基础设施 | ✅ | 本机真实运行（全 D 盘）：MySQL 8.0.35（interview_assistant，14 张表，schema.sql 唯一可信源）、Redis、ES；后端连接真实库，重启后数据持久化验证通过 |
+| 基础设施 | ✅ | 本机真实运行（全 D 盘）：MySQL 8.0.35（interview_assistant，14 张表，schema.sql 唯一可信源）、Redis、ES、Kafka（KRaft 单节点）、Canal 1.1.8；后端连接真实库，重启后数据持久化验证通过 |
+| 消息事件链路 | ✅ | 两条通道均端到端点亮：①Outbox→Kafka（`interview-assistant.events`，同事务落库 + 中继 at-least-once）；②binlog→Canal→Kafka（`canal.changes`，Canal ack 在 Kafka 发送成功后） |
+| 分布式锁 | ✅ | Redisson 接入 `InterviewService.start`（跨实例第二道防线，事务外拿锁/提交后释放），并发开考实测仅一场；Noop 兜底默认关闭 |
+| 邮件通知 | ✅ | SMTP 接入 `QuestionService.review` 审核通知链（作者收件，best-effort），GreenMail 本地实测收信 |
 
 ---
 
@@ -32,14 +35,10 @@
 
 | 项 | 现状 | 点亮条件 | 点亮后可验证的收益 |
 | --- | --- | --- | --- |
-| Kafka Outbox 中继 | 实现完整：5s 轮询、批量 50、发送超时 10s、成功标记 PUBLISHED、失败计数重试（至少一次投递） | Compose 栈 `KAFKA_ENABLED=true`（含 kafka-init 建 topic） | 事件真正投递到 Kafka，可接下游消费者（统计/索引/通知） |
-| Canal binlog 桥接 | 实现完整：TCP 消费 binlog → 写 Kafka，Kafka ack 后才 ack Canal | `CANAL_ENABLED=true` + `KAFKA_ENABLED=true`（topic 需已存在） | 库变更实时进入事件流，验证 Outbox 之外的第二种事件通道 |
-| Redisson 分布式锁 | 实现完整（tryAcquire/Lease），默认 Noop | `REDISSON_ENABLED=true` | 为批量导入/重放等场景上分布式互斥；**当前无业务调用方，属预留能力** |
-| SMTP 邮件 | 实现完整（SmtpNotificationService），默认 Noop | `SMTP_ENABLED=true` + SMTP 凭据 | 审核结果/通知邮件；**当前无业务调用方，属预留能力** |
-| DeepSeek 真实调用 | 接入实现完整（流式 + 非流式 + 复盘 JSON 解析 + 失败规则降级） | 配置 `DEEPSEEK_ENABLED=true` + 真实 `DEEPSEEK_API_KEY` | 真实大模型讲解/评分/复盘，本地至今跑的是 Demo 降级 |
 | 阿里云 OSS | 适配器实现完整（put/delete/configured 判定） | 配置 `APP_OSS_*` 四项 | 简历原始 PDF 落 OSS，验证对象存储集成 |
+| Docker Compose 全栈 | 单机各组件已分别点亮，Compose 编排未整体跑通 | 系统重启后 `scripts/setup-docker.ps1` + `docker compose up -d --build` | 一键部署形态验证（含 canal 容器、ES profile、nginx 前端） |
 
-> 说明：这些项的**代码路径已在本地真实库联调之外单独验证过编译与装配**，但"端到端真实环境行为"尚未点亮验证，所以不写入"已完成"。
+> 说明：单机模式下 Kafka/Outbox、Canal→Kafka、Redisson 锁、SMTP 通知、DeepSeek 已在本机真实点亮并端到端验证（见 README"已点亮"），Compose 编排形态待系统重启后验证。
 
 ---
 
@@ -67,5 +66,5 @@
 
 - **搜索 = BM25 全文检索**，不是向量检索；"Vector"只出现在类名（`ElasticsearchVectorIndexService`）与预留表名里，实际检索是 `match` 全文查询。
 - **知识库课程里有 "Spring AI / RAG" 学习词条**，那是教学内容（seed 数据），不代表工程已接入 RAG。
-- **Kafka/Canal/Redisson/SMTP/DeepSeek/OSS 均为"代码完整、未点亮"**，表述时用"已实现适配层，待真实环境验证"而不是"已上线"。
-- **单元测试覆盖核心状态机**；暂无集成测试（Testcontainers 等），属已知短板，列入 P2。
+- **单机已点亮：Kafka/Outbox 中继、Canal→Kafka、Redisson 锁、SMTP 通知、DeepSeek**（均端到端实测）；**未点亮：阿里云 OSS、Docker Compose 全栈编排**。表述时区分"已实测"与"仅代码完整"。
+- **单元测试覆盖核心状态机与并发/通知用例**；暂无集成测试（Testcontainers 等），属已知短板，列入 P2。

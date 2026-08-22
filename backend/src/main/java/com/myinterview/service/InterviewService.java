@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.myinterview.domain.Models;
 import com.myinterview.integration.AiInterviewService;
+import com.myinterview.integration.DistributedLockService;
 import com.myinterview.repository.InterviewMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -53,6 +56,9 @@ public class InterviewService {
     private static final int SWEEP_BATCH_SIZE = 100;
     /** Progress bucket used when no question tag matches a known technology slug. */
     private static final String GENERIC_TECH_SLUG = "综合";
+    /** Cross-instance guard for interview start: wait for and hold the per-user distributed lock. */
+    private static final Duration START_LOCK_WAIT = Duration.ofSeconds(3);
+    private static final Duration START_LOCK_LEASE = Duration.ofSeconds(10);
 
     private final Map<Long, Models.Interview> demoData = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, Object> demoUserLocks = new ConcurrentHashMap<>();
@@ -64,6 +70,7 @@ public class InterviewService {
     private final ObjectMapper objectMapper;
     private final ProgressService progress;
     private final TechKnowledgeService knowledge;
+    private final DistributedLockService locks;
     private final boolean demoMode;
     private final TransactionTemplate transactions;
 
@@ -71,6 +78,7 @@ public class InterviewService {
                             AiInterviewService ai, ObjectMapper objectMapper,
                             PlatformTransactionManager transactionManager,
                             ProgressService progress, TechKnowledgeService knowledge,
+                            DistributedLockService locks,
                             @Value("${app.demo-mode:true}") boolean demoMode) {
         this.questions = questions;
         this.mapper = mapper;
@@ -78,6 +86,7 @@ public class InterviewService {
         this.objectMapper = objectMapper;
         this.progress = progress;
         this.knowledge = knowledge;
+        this.locks = locks;
         this.demoMode = demoMode;
         this.transactions = new TransactionTemplate(transactionManager);
     }
@@ -92,7 +101,23 @@ public class InterviewService {
         if (demoMode) {
             return withDemoUserLock(userId, () -> startDemo(userId, normalizeMode(mode), normalizedDifficulty));
         }
-        return inTransaction(() -> startPersistent(userId, normalizeMode(mode), normalizedDifficulty));
+        return startPersistentWithLock(userId, normalizeMode(mode), normalizedDifficulty);
+    }
+
+    /**
+     * Cross-instance second guard on top of the MySQL row lock. The distributed
+     * lease must outlive the transaction: acquire it first, open the
+     * transaction inside, and release only after the commit has happened.
+     */
+    private Models.Interview startPersistentWithLock(Long userId, String mode, String difficulty) {
+        Optional<DistributedLockService.Lease> acquired = locks.tryAcquire("interview:start:" + userId,
+                START_LOCK_WAIT, START_LOCK_LEASE);
+        if (acquired.isEmpty()) {
+            throw new IllegalStateException("a concurrent interview start is in progress for user " + userId + "; retry shortly");
+        }
+        try (DistributedLockService.Lease lease = acquired.get()) {
+            return inTransaction(() -> startPersistent(userId, mode, difficulty));
+        }
     }
 
     /** Accepts only the current question; late answers are converted to a blank timeout submission. */

@@ -33,3 +33,6 @@ Thumbs.db
 
 # Maven wrapper cache (kept out of source control)
 .mvn/wrapper/maven-wrapper.jar
+
+# Redis persistence (generated in cwd)
+dump.rdb

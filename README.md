@@ -35,7 +35,7 @@
 | AI | DeepSeek（流式 SSE + 非流式，可选）· 未配置时 Demo 规则降级 |
 | 简历 | PDFBox 2.0.31 文本提取 · 阿里云 OSS 存原文（可选） |
 | 运维 | Spring Boot Actuator（health/info/metrics）· demo 模式全内存离线可跑 |
-| 测试 | JUnit 5 + Mockito（17 个单元测试，`mvn test` 全绿） |
+| 测试 | JUnit 5 + Mockito（24 个单元测试，`mvn test` 全绿） |
 | 前端 | React + TypeScript + Vite · 经 `/api` 代理联调 · Nginx 生产反代 |
 
 ---
@@ -196,7 +196,7 @@ mvn spring-boot:run          # 默认 APP_DEMO_MODE=true，全内存离线可跑
 
 ```powershell
 cd backend
-mvn test     # 19 个 JUnit 5 + Mockito 单元测试，全绿（含超时状态机与并发防重用例）
+mvn test     # 24 个 JUnit 5 + Mockito 单元测试，全绿（含超时状态机、并发防重、分布式锁、审核通知用例）
 ```
 
 ---
@@ -221,12 +221,13 @@ mvn test     # 19 个 JUnit 5 + Mockito 单元测试，全绿（含超时状态�
 **已点亮（本地实测验证过）：**
 
 - **Kafka Outbox 中继**：已在本地点亮验证——KRaft 单节点（`D:\tools\kafka`）+ `KAFKA_ENABLED=true`，创建/发布/审核题目的事件经 outbox 同事务落库后被中继投递到 `interview-assistant.events`，topic 中可消费到完整事件流（含 `question.created` / `publication_requested` / `reviewed`）。本地点亮步骤见 [docs/KAFKA_LOCAL.md](docs/KAFKA_LOCAL.md)。
+- **Canal binlog 桥接**：已在本地点亮验证——Canal server 1.1.8（`D:\tools\canal`，连本机 MySQL ROW binlog）+ `CANAL_ENABLED=true` + `KAFKA_ENABLED=true`，对 `interview_assistant` 库的写操作（INSERT/UPDATE/DELETE）经 Canal 捕获、后端 `CanalKafkaBridge` 转发到 `canal.changes` topic，topic 中可消费到带 before/after 的 binlog 事件流。本地点亮步骤见 [docs/CANAL_LOCAL.md](docs/CANAL_LOCAL.md)。
+- **Redisson 分布式锁**：已接入真实调用方——`InterviewService.start` 在 MySQL 行锁之外叠加 Redisson 分布式锁（`interview:start:{userId}`，3s 等待/10s 租约，事务外拿锁、提交后释放），作为多实例部署时的跨实例第二道防线；并发开考实测只产生一场面试。`REDISSON_ENABLED=true` 时生效。
+- **SMTP 审核通知**：已接入审核链——`QuestionService.review` 在审核落库后向题目作者发送审核结果邮件（通过 `NotificationService`，`SMTP_ENABLED=true` 时用真实 JavaMailSender，本地可用 GreenMail 验证）。best-effort 发送，邮件失败不影响审核结果。
 - **DeepSeek**：已配置真实 API key 实测——流式 SSE 正常返回，`/api/ai/status` 显示 `mode=deepseek`。
 
 **代码完整但本地默认关闭（需 Compose 真实环境点亮）：**
 
-- **Canal binlog 桥接**：实现完整（Canal TCP→Kafka），本地默认 `CANAL_ENABLED=false`，需在 Compose 栈中点亮联调。
-- **Redisson 分布式锁 / SMTP 邮件**：代码与配置完整，默认关闭；目前**没有业务调用方**（预留接口，Noop 实现兜底）。
 - **阿里云 OSS**：适配器实现完整，未配置真实账号实测；未配置时原始 PDF 不落 OSS，提取文本仍入库。
 
 **明确未做：**

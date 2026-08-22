@@ -3,14 +3,17 @@ package com.myinterview.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.myinterview.domain.Models;
 import com.myinterview.integration.AiInterviewService;
+import com.myinterview.integration.DistributedLockService;
 import com.myinterview.repository.InterviewMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,10 +22,14 @@ import java.util.concurrent.Future;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -36,6 +43,7 @@ class InterviewServiceTest {
 
     private InterviewService service;
     private ProgressService progress;
+    private DistributedLockService locks;
 
     @BeforeEach
     void setUp() {
@@ -45,9 +53,12 @@ class InterviewServiceTest {
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
         progress = mock(ProgressService.class);
         TechKnowledgeService knowledge = mock(TechKnowledgeService.class);
+        locks = mock(DistributedLockService.class);
+        when(locks.tryAcquire(anyString(), any(Duration.class), any(Duration.class)))
+                .thenReturn(Optional.of((DistributedLockService.Lease) () -> { }));
 
         service = new InterviewService(questions, mapper, ai, new ObjectMapper(),
-                transactionManager, progress, knowledge, true);
+                transactionManager, progress, knowledge, locks, true);
 
         // Demo mode only needs a deterministic question pool with >= 3 entries.
         when(questions.list(anyLong(), anyBoolean())).thenReturn(questionPool());
@@ -74,6 +85,33 @@ class InterviewServiceTest {
                         "Explain each structure.", "[\"redis\"]", "INTERMEDIATE", true, "APPROVED", null, now, now),
                 new Models.Question(3L, USER_ID, "Kafka delivery guarantees?", "Replicas, acks, offsets.",
                         "Explain reliability.", "[\"kafka\"]", "ADVANCED", true, "APPROVED", null, now, now));
+    }
+
+    private List<Models.Question> questionPool(int count) {
+        Instant now = Instant.now();
+        List<Models.Question> pool = new ArrayList<>();
+        for (int index = 1; index <= count; index++) {
+            pool.add(new Models.Question((long) index, USER_ID, "Question " + index, "Answer " + index,
+                    "Explain " + index, "[\"spring\"]", "BEGINNER", true, "APPROVED", null, now, now));
+        }
+        return pool;
+    }
+
+    /** Builds a persistent-mode service (demoMode=false) with a stubbed mapper and transaction manager. */
+    private InterviewService persistentService(InterviewMapper mapper) {
+        QuestionService questions = mock(QuestionService.class);
+        AiInterviewService ai = mock(AiInterviewService.class);
+        PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
+        TechKnowledgeService knowledge = mock(TechKnowledgeService.class);
+        when(mapper.lockUser(anyLong())).thenReturn(USER_ID);
+        when(mapper.insert(any(InterviewMapper.InterviewRow.class))).thenAnswer(invocation -> {
+            InterviewMapper.InterviewRow row = invocation.getArgument(0);
+            row.setId(1L);
+            return 1;
+        });
+        when(questions.list(anyLong(), anyBoolean())).thenReturn(questionPool(InterviewService.FIXED_QUESTION_COUNT));
+        return new InterviewService(questions, mapper, ai, new ObjectMapper(),
+                transactionManager, progress, knowledge, locks, false);
     }
 
     @Test
@@ -180,5 +218,30 @@ class InterviewServiceTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void startAcquiresDistributedLockForPersistentMode() {
+        InterviewMapper mapper = mock(InterviewMapper.class);
+        InterviewService persistent = persistentService(mapper);
+
+        Models.Interview interview = persistent.start(USER_ID, "MIXED", "BEGINNER", 0);
+
+        assertNotNull(interview);
+        assertEquals("IN_PROGRESS", interview.status());
+        verify(locks).tryAcquire(eq("interview:start:" + USER_ID), any(Duration.class), any(Duration.class));
+    }
+
+    @Test
+    void startFailsWhenDistributedLockUnavailable() {
+        InterviewMapper mapper = mock(InterviewMapper.class);
+        InterviewService persistent = persistentService(mapper);
+        when(locks.tryAcquire(anyString(), any(Duration.class), any(Duration.class))).thenReturn(Optional.empty());
+
+        assertThrows(IllegalStateException.class, () -> persistent.start(USER_ID, "MIXED", "BEGINNER", 0));
+
+        // The transaction must never open when the distributed lock is not held.
+        verify(mapper, never()).insert(any(InterviewMapper.InterviewRow.class));
+        verify(mapper, never()).lockUser(anyLong());
     }
 }
