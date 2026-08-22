@@ -1,53 +1,205 @@
-# Interview Craft
+# Interview Craft（面试助手）
 
-面向小白的全栈技术学习与面试助手。项目把后端技术讲解、Markdown 题目导入、私有/公共题库、RBAC 审核和模拟面试放在同一个工作台中；所有文件均位于本目录。
+面向小白的全栈技术学习 + 面试训练工作台。一个仓库装下完整闭环：**后端技术知识学习 → Markdown 题库导入 → 私有/公共题库与 RBAC 审核 → 固定 10 题模拟面试（服务端计时）→ AI/规则复盘 → 学习进度与历史**。
 
-## 目录
+后端是 Java 21 + Spring Boot 3.4.7 的独立服务（REST API），前端是 React + TypeScript + Vite 单页工作台，二者经 `/api` 代理联调；部署形态为 Docker Compose（MySQL/Redis/Kafka/Canal/可选 ES + Nginx 前端）。
 
-- `backend/`：Java 21 + Spring Boot 3.2.4，包含 Spring Security/JWT/RBAC、MyBatis/MySQL、Redis/Caffeine、Kafka Outbox、Elasticsearch 索引适配、DeepSeek 流式反馈、OSS/PDF 简历处理与 Actuator。
-- `frontend/`：React + TypeScript + Vite，提供学习、题库、Markdown 导入、模拟面试、复盘和管理员工作区。
-- `infra/`：可部署的 Docker Compose、MySQL schema/预置学习数据，以及 Redis、Kafka、Canal 和可选 Elasticsearch 服务。
+> 本 README 是一份"能力包装"文档：把已实现的技术能力翻译成面试官/简历筛选者能快速看懂的内容。**全部内容基于真实代码，不夸大**；尚未点亮的能力（Kafka/Canal/DeepSeek key/OSS 等）在文末"已知限制与演进方向"中如实标注。
+
+---
+
+## 技术栈（徽章式清单）
+
+| 领域 | 技术 |
+| --- | --- |
+| 语言 / 构建 | Java 21（JDK 24 编译，`--release 21` 目标）· Maven |
+| 框架 | Spring Boot 3.4.7 · Spring MVC · Spring Security · Spring Data Redis · Spring Kafka · WebFlux（WebClient 非阻塞调用 DeepSeek，SSE 由 MVC SseEmitter 提供） |
+| 数据访问 | MyBatis 3.0.3 · MySQL 8.0（本地真实运行 8.0.35，Compose 镜像 8.0.39）· schema.sql 唯一可信源 |
+| 认证安全 | JWT（jjwt 0.12.5）access + refresh 轮换 · BCrypt · Spring Security RBAC（`@PreAuthorize`） |
+| 缓存 | Caffeine 3.1.8（默认 L1）· Redis（可选 L2，版本号失效） |
+| 消息 | MySQL Outbox（`outbox_events` 表）· Kafka 中继（可选）· Canal binlog 桥接（可选） |
+| 搜索 | Elasticsearch 8.15.3（BM25 全文检索，可完全禁用降级 Noop） |
+| AI | DeepSeek（流式 SSE + 非流式，可选）· 未配置时 Demo 规则降级 |
+| 简历 | PDFBox 2.0.31 文本提取 · 阿里云 OSS 存原文（可选） |
+| 运维 | Spring Boot Actuator（health/info/metrics）· demo 模式全内存离线可跑 |
+| 测试 | JUnit 5 + Mockito（17 个单元测试，`mvn test` 全绿） |
+| 前端 | React + TypeScript + Vite · 经 `/api` 代理联调 · Nginx 生产反代 |
+
+---
+
+## 亮点速览（每条都可展开讲）
+
+1. **JWT 双令牌 + Refresh Token 单次使用轮换**——refresh 令牌只存 SHA-256 哈希到 MySQL，刷新即吊销旧令牌。
+2. **并发下每用户只有一场进行中面试**——MySQL 用户行锁（`SELECT ... FOR UPDATE`）+ `active_user_id` 生成列唯一索引双保险。
+3. **服务端权威计时**——题目开题/截止时间以服务端 `opened_at` 为准，定时清扫超时自动提交空答案推进，浏览器断线也照常结算，迟到提交无法覆盖超时答案。
+4. **Outbox 事务性事件**——业务与领域事件同事务落库，Kafka 中继至少一次投递、失败重试。
+5. **题库审核状态机**——DRAFT → PENDING → APPROVED/REJECTED，编辑自动回草稿、驳回必填原因、仅原作者可编辑，保证公共内容质量。
+6. **Markdown 批量导入**——按 `#` 标题层级自动拆题，一次最多 100 道。
+7. **两级缓存与版本号失效**——Caffeine 默认可用、Redis 可选；列表缓存键带版本号，写后自增版本而非枚举所有用户 key。
+8. **Elasticsearch BM25 全文检索 + 可降级**——审核通过才进索引，提供 `POST /api/questions/reindex` 回填；ES 关闭时 Noop 降级且健康检查不误报。
+9. **DeepSeek 流式 SSE + 规则降级**——评分维度/复盘动态生成，AI 不可用时自动退回确定性规则输出。
+10. **面试快照设计**——每道题在 `interview_questions` 存题目/参考答案/讲解快照，题库后续修改不影响历史复盘。
+11. **简历 PDF 文本提取 + 可选 OSS**——PDFBox 提取文本入库，原始 PDF 可上传 OSS（未配置时静默跳过）。
+12. **demo 模式离线可跑**——`APP_DEMO_MODE=true` 时全内存运行，不依赖任何外部服务即可演示完整闭环。
+
+每条的"背景 → 方案 → 效果"讲稿见 [docs/TECHNICAL_HIGHLIGHTS.md](docs/TECHNICAL_HIGHLIGHTS.md)。
+
+---
+
+## 架构总览
+
+```
+浏览器（React + TS 工作台）
+  · 开发：Vite dev server（:5173），/api 代理到后端
+  · 生产：Nginx 容器反代 /api → backend:8080
+                │
+                │ HTTP/JSON（REST）+ SSE（/api/ai/stream）
+                ▼
+┌───────────────────────────────────────────────┐
+│ web 层（Controller）                           │
+│ Auth / Question / Interview / Ai / Resume /    │
+│ Search / TechKnowledge / Progress             │
+│ JwtAuthenticationFilter + @PreAuthorize(RBAC)  │
+└───────────────────────┬───────────────────────┘
+                        ▼
+┌───────────────────────────────────────────────┐
+│ service 层（业务核心 + 安全 + 缓存）            │
+│ InterviewService 面试状态机（行锁 + 超时清扫）   │
+│ QuestionService 题库 CRUD / 导入 / 审核状态机   │
+│ UserService / SessionService / ProgressService │
+│ QuestionCache：Caffeine L1 + Redis L2（可选）   │
+│ OutboxEventService：事务内写领域事件            │
+└───────────────────────┬───────────────────────┘
+                        ▼
+┌───────────────────────────────────────────────┐
+│ repository 层（MyBatis Mapper / XML）          │
+└───────────────────────┬───────────────────────┘
+                        ▼
+┌───────────────────────────────────────────────┐
+│ MySQL 8 · interview_assistant（14 张表）        │
+│ schema.sql 唯一可信源 · 行锁 for update         │
+└───────────────────────────────────────────────┘
+
+可选集成（默认关闭，按需点亮，未点亮时对应 Noop 实现，零依赖）：
+  ┌──────────────┐   ┌───────────────┐   ┌─────────────────────┐
+  │ Redis        │   │ Kafka         │   │ Elasticsearch 8.15  │
+  │ 缓存 L2/会话  │   │ Outbox 中继    │   │ BM25 全文检索        │
+  │ (可选)       │   │ (KAFKA_ENABLED)│   │ (ELASTICSEARCH_ENABLED)
+  └──────────────┘   └───────┬───────┘   └─────────────────────┘
+                             │
+                    ┌────────┴────────┐
+                    │ Canal binlog    │
+                    │ → Kafka 桥接     │
+                    └─────────────────┘
+  ┌──────────────┐   ┌─────────────────┐
+  │ DeepSeek     │   │ 阿里云 OSS      │
+  │ 流式 SSE     │   │ 简历原文存储     │
+  │ (可选)       │   │ (可选)          │
+  └──────────────┘   └─────────────────┘
+```
+
+更细的分层说明、模块职责与四条核心调用链（登录 / 导入审核 / 面试全流程 / 搜索）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+---
+
+## 核心设计决策（为什么这么做）
+
+**① 面试排他：用户行锁 + 生成列唯一索引双保险**
+一个用户同时只允许一场进行中的面试。方案是两重防线：应用层在事务内先 `SELECT id FROM users WHERE id=? FOR UPDATE` 拿到用户行锁，串行化同一用户的所有面试操作（跨实例也生效）；数据库层用生成列 `active_user_id = CASE WHEN status='IN_PROGRESS' THEN user_id END` 上的唯一索引兜底，任何绕过应用层的并发写入都会撞唯一键失败。锁粒度是"用户"而非"面试"，因为面试是按用户串行的，代价最小、语义最直接。
+
+**② 服务端权威计时（不信任浏览器时钟）**
+每道题的开题时间 `opened_at` 由服务端写入（首题=面试开始时间，后续题=上一题结算时间）。后端定时任务（1s 一次）扫描超时题目，写空答案并推进；每次请求也先做同样检查。这样浏览器断线、刷新、改本地时钟都无法作弊，迟到的答案请求会被 `answered_at IS NULL` 条件更新挡掉，保证结算一致性。
+
+**③ Outbox 事务性事件（至少一次投递）**
+领域事件和业务数据在同一 MySQL 事务里写入 `outbox_events`，杜绝"业务成功但事件丢失"。Kafka 中继轮询 PENDING 行，发送成功才标记 PUBLISHED，失败保留 PENDING 并累计重试次数——天然"至少一次投递"。事件消费端需幂等（当前架构里事件是下游扩展的入口，如索引/统计）。
+
+**④ Refresh Token 单次使用 + 哈希存储**
+refresh 令牌是长期凭证，明文落库风险高：库中只存 SHA-256 摘要。每次刷新先吊销旧令牌再签发新令牌（轮换），任何一枚 refresh 令牌只能用一次；配合 access 短 TTL（15 分钟）降低泄露窗口。Redis 只是可选加速层，MySQL 始终是权威存储，重启不丢会话。
+
+**⑤ 两级缓存：Caffeine 默认 + Redis 可选**
+题库读取是热点路径。Caffeine 进程内缓存无需任何外部服务、demo 模式立即可用；Redis 作为可选的第二级，多实例共享。失效用"版本号"策略：写操作把全局版本号 +1，列表缓存键带版本号，天然失效所有用户列表，不用枚举 Redis key；Redis 不可用时自动回退 Caffeine/DB，缓存故障不阻断业务。
+
+**⑥ ES 可降级（Noop 不误报）**
+搜索是增强能力而不是核心路径。`ElasticsearchRestClientAutoConfiguration` 被显式排除，仅当 `ELASTICSEARCH_ENABLED=true` 才创建客户端；关闭时注入 `NoopVectorIndexService`，所有索引/搜索调用变成空操作，Actuator 健康检查也不会因为本地没有 ES 而报 DOWN。索引写入是 best-effort（失败只记日志），并提供管理员 reindex 回填。
+
+**⑦ 审核状态机保证公共内容质量**
+公共题库面向所有人，质量必须可控。题目归属原作者，编辑即退回私有 DRAFT，发布只是提交审核（PENDING），管理员 APPROVED 才公开、REJECTED 必填原因；改回公共必须重新走审核。授权边界写在 SQL 条件里（`update ... where id=? and owner_id=?`），即使并发请求也无法越权编辑。
+
+**⑧ demo 模式离线可跑**
+所有 Service 都有 `demoMode` 分支：内存 Map 存储 + 同一套业务逻辑。`APP_DEMO_MODE=true` 时不需要 MySQL/Redis/Kafka/ES 任何服务即可演示完整闭环（demo 账号 `admin@example.com` / 密码 `admin123`，仅本地演示）。这让新同学 5 分钟上手、CI 也能无依赖跑冒烟，同时生产模式的行为与 demo 模式共享同一状态机代码，不会出现两套逻辑漂移。
+
+---
+
+## 目录结构
+
+- `backend/`：Java 21 + Spring Boot 3.4.7 后端（web/service/security/repository/integration/config/cache 分层）。
+- `frontend/`：React + TypeScript + Vite 工作台（登录/题库/导入/面试/复盘/历史/管理/搜索/语音/主题/收藏）。
+- `infra/`：Docker Compose 部署、`schema.sql`（唯一可信源）、`seed.sql`（预置技术知识与面试题）、Canal 配置、`.env.example`。
+- `docs/`：能力包装文档（架构 / 技术亮点 / 演进路线）与截图。
 - `.codex/skills/grill-me/`：需求访谈 skill。
 
-## 运行前端
+---
+
+## 怎么跑
+
+### 1. 运行前端（开发模式）
 
 ```powershell
 cd frontend
 npm.cmd install
-npm.cmd run dev
+npm.cmd run dev        # http://localhost:5173，/api 自动代理到 :8080
 ```
 
-生产构建可运行 `npm.cmd run build`。
+生产构建：`npm.cmd run build`。
 
-## Docker Compose 部署
-
-Docker Compose 会构建前后端容器，并在生产模式下连接 MySQL、Redis、Kafka 和 Canal：
+### 2. Docker Compose 部署（生产形态）
 
 ```powershell
 cd infra
 Copy-Item .env.example .env
-# 先编辑 .env，替换所有 change-me 值。
+# 编辑 .env：替换所有 change-me-* 值
 docker compose up -d --build
 ```
 
-默认浏览器入口为 `http://localhost`，后端健康检查为
-`http://localhost:8080/actuator/health`。首次创建 MySQL 数据卷时会写入预置技术知识与面试题；不会依赖生产默认管理员账号。
+- 前端入口 `http://localhost`（默认 80 端口），后端健康检查 `http://localhost:8080/actuator/health`。
+- 首次创建 MySQL 数据卷时自动执行 `schema.sql` + `seed.sql`（预置技术知识与面试题）。
+- 启用搜索：`.env` 中 `ELASTICSEARCH_ENABLED=true`，然后 `docker compose --profile search up -d --build`。
+- 完整变量说明、Kafka topic 初始化、Redis 密码传递、DeepSeek/OSS 配置、生产管理员初始化见 [infra/README.md](infra/README.md)。
 
-Elasticsearch 搜索默认关闭，避免不使用搜索时成为启动阻塞项。需要启用时，将 `.env` 中的 `ELASTICSEARCH_ENABLED=true`，再运行：
-
-```powershell
-docker compose --profile search up -d --build
-```
-
-完整变量说明、Kafka topic 初始化、Redis 密码传递、DeepSeek/OSS 配置与生产管理员初始化方式见 [infra/README.md](infra/README.md)。
-
-## 本地后端演示
+### 3. 本地后端演示（最快上手）
 
 需要 JDK 21 和 Maven：
 
 ```powershell
 cd backend
-mvn spring-boot:run
+mvn spring-boot:run          # 默认 APP_DEMO_MODE=true，全内存离线可跑
 ```
 
-未配置服务时可使用 `APP_DEMO_MODE=true` 的内存演示路径；部署环境使用 `.env` 中的 `APP_DEMO_MODE=false`。生产管理员必须通过显式的 `APP_BOOTSTRAP_ADMIN_ENABLED`、`APP_BOOTSTRAP_ADMIN_EMAIL` 和 `APP_BOOTSTRAP_ADMIN_PASSWORD` 初始化，之后应立即关闭该开关。
+- 本地演示账号：`admin@example.com` / `admin123`（仅 demo 模式存在，勿用于生产）。
+- 连接真实 MySQL/Redis：配置 `DB_URL/DB_USERNAME/DB_PASSWORD` 并设 `APP_DEMO_MODE=false`。
+- 生产环境管理员必须通过 `APP_BOOTSTRAP_ADMIN_ENABLED/EMAIL/PASSWORD` 显式初始化，初始化完成后应立即关闭该开关。
+
+### 4. 测试
+
+```powershell
+cd backend
+mvn test     # 17 个 JUnit 5 + Mockito 单元测试，全绿
+```
+
+---
+
+## 已知限制与演进方向（如实标注）
+
+**代码完整但本地默认关闭（需 Compose 真实环境点亮）：**
+
+- **Kafka Outbox 中继 / Canal binlog 桥接**：实现完整（中继、超时、重试计数、Canal TCP→Kafka），本地默认 `KAFKA_ENABLED=false`/`CANAL_ENABLED=false`，需在 Compose 栈中点亮联调。
+- **Redisson 分布式锁 / SMTP 邮件**：代码与配置完整，默认关闭；目前**没有业务调用方**（预留接口，Noop 实现兜底）。
+- **DeepSeek**：接入实现完整（流式 SSE + 非流式），但**未配置真实 API key 实测**，本地运行在 Demo 降级模式。
+- **阿里云 OSS**：适配器实现完整，未配置真实账号实测；未配置时原始 PDF 不落 OSS，提取文本仍入库。
+
+**明确未做：**
+
+- **RAG / 向量检索未实现**：搜索用的是 Elasticsearch **BM25 全文检索**（非向量）；`spring-ai` 依赖已移除。RAG 是演进方向，由作者在另一个 Agent 项目中覆盖。注意：知识库课程里含"Spring AI / RAG"的学习词条，那是教学内容，不代表本工程已接入向量检索。
+- **部分表仅有 DDL 无业务**：`markdown_imports`（导入记录）、`question_versions`（题目版本历史）、`question_favorites`（服务端收藏，当前前端收藏是 localStorage 实现）、`verification_codes`（验证码）为预留扩展；前端语音输入基于浏览器 Web Speech API，后端语音识别为演进方向。
+
+完整路线图见 [docs/ROADMAP.md](docs/ROADMAP.md)。
