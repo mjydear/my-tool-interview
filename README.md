@@ -196,7 +196,7 @@ mvn spring-boot:run          # 默认 APP_DEMO_MODE=true，全内存离线可跑
 
 ```powershell
 cd backend
-mvn test     # 17 个 JUnit 5 + Mockito 单元测试，全绿
+mvn test     # 19 个 JUnit 5 + Mockito 单元测试，全绿（含超时状态机与并发防重用例）
 ```
 
 ---
@@ -218,11 +218,15 @@ mvn test     # 17 个 JUnit 5 + Mockito 单元测试，全绿
 
 ## 已知限制与演进方向（如实标注）
 
+**已点亮（本地实测验证过）：**
+
+- **Kafka Outbox 中继**：已在本地点亮验证——KRaft 单节点（`D:\tools\kafka`）+ `KAFKA_ENABLED=true`，创建/发布/审核题目的事件经 outbox 同事务落库后被中继投递到 `interview-assistant.events`，topic 中可消费到完整事件流（含 `question.created` / `publication_requested` / `reviewed`）。本地点亮步骤见 [docs/KAFKA_LOCAL.md](docs/KAFKA_LOCAL.md)。
+- **DeepSeek**：已配置真实 API key 实测——流式 SSE 正常返回，`/api/ai/status` 显示 `mode=deepseek`。
+
 **代码完整但本地默认关闭（需 Compose 真实环境点亮）：**
 
-- **Kafka Outbox 中继 / Canal binlog 桥接**：实现完整（中继、超时、重试计数、Canal TCP→Kafka），本地默认 `KAFKA_ENABLED=false`/`CANAL_ENABLED=false`，需在 Compose 栈中点亮联调。
+- **Canal binlog 桥接**：实现完整（Canal TCP→Kafka），本地默认 `CANAL_ENABLED=false`，需在 Compose 栈中点亮联调。
 - **Redisson 分布式锁 / SMTP 邮件**：代码与配置完整，默认关闭；目前**没有业务调用方**（预留接口，Noop 实现兜底）。
-- **DeepSeek**：接入实现完整（流式 SSE + 非流式），但**未配置真实 API key 实测**，本地运行在 Demo 降级模式。
 - **阿里云 OSS**：适配器实现完整，未配置真实账号实测；未配置时原始 PDF 不落 OSS，提取文本仍入库。
 
 **明确未做：**

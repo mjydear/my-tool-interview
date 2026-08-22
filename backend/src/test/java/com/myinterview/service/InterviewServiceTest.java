@@ -9,7 +9,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -133,5 +138,47 @@ class InterviewServiceTest {
         assertEquals(first.id(), second.id());
         assertEquals("IN_PROGRESS", second.status());
         assertEquals(first.currentIndex(), second.currentIndex());
+    }
+
+    @Test
+    void timedOutTurnAdvancesWithBlankAnswerAndLateSubmitCannotOverwrite() throws Exception {
+        Models.Interview started = service.start(USER_ID, "MIXED", "BEGINNER", 0); // BEGINNER deadline = 120s
+
+        // Force the server-side open time into the past so the first turn is already past its deadline.
+        java.lang.reflect.Field field = InterviewService.class.getDeclaredField("demoOpenedAt");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        ConcurrentMap<Long, Instant> openedAt = (ConcurrentMap<Long, Instant>) field.get(service);
+        openedAt.put(started.id(), Instant.now().minusSeconds(121));
+
+        // A late submit arrives after the deadline: the server settles the turn with a blank
+        // answer and advances, never letting the late text overwrite the timeout result.
+        Models.Interview afterLate = service.answer(started.id(), USER_ID, 0, "too late");
+
+        assertEquals(1, afterLate.currentIndex());
+        assertEquals("", afterLate.turns().get(0).answer());
+        assertEquals("IN_PROGRESS", afterLate.status());
+    }
+
+    @Test
+    void concurrentStartsForSameUserYieldExactlyOneInterview() throws Exception {
+        int threads = 8;
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Models.Interview>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> service.start(USER_ID, "MIXED", "BEGINNER", 0)));
+            }
+            List<Models.Interview> results = new ArrayList<>();
+            for (Future<Models.Interview> future : futures) {
+                results.add(future.get());
+            }
+            assertEquals(threads, results.size());
+            long distinctIds = results.stream().map(Models.Interview::id).distinct().count();
+            assertEquals(1, distinctIds, "all concurrent starts must return the same in-progress interview");
+            assertEquals("IN_PROGRESS", results.get(0).status());
+        } finally {
+            executor.shutdownNow();
+        }
     }
 }
