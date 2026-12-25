@@ -20,6 +20,13 @@ services:
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-interview_assistant}?useSSL=false&serverTimezone=UTC
       DB_USERNAME: ${MYSQL_USER:-interview}
       DB_PASSWORD: ${MYSQL_PASSWORD:-change-me-app}
+      WORKSPACE_ENCRYPTION_KEY: ${WORKSPACE_ENCRYPTION_KEY:-change-me-workspace-encryption-key}
+      WORKSPACE_PROVISIONING_ENABLED: ${WORKSPACE_PROVISIONING_ENABLED:-false}
+      WORKSPACE_DB_ADMIN_URL: jdbc:mysql://mysql:3306/?useSSL=false&serverTimezone=UTC
+      WORKSPACE_DB_ADMIN_USERNAME: root
+      WORKSPACE_DB_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-root}
+      WORKSPACE_DB_HOST: mysql
+      WORKSPACE_DB_PORT: 3306
       REDIS_HOST: redis
       REDIS_PORT: 6379
       # Spring Boot's Redis password property; REDIS_PASSWORD alone is only
@@ -29,6 +36,7 @@ services:
       SERVER_PORT: 8080
       APP_DEMO_MODE: ${APP_DEMO_MODE:-false}
       JWT_SECRET: ${JWT_SECRET:-change-me-jwt-secret-change-me-jwt-secret}
+      FLYWAY_ENABLED: ${FLYWAY_ENABLED:-true}
       JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-15}
       JWT_REMEMBER_TTL_DAYS: ${JWT_REMEMBER_TTL_DAYS:-30}
       SESSION_REDIS_ENABLED: ${SESSION_REDIS_ENABLED:-true}

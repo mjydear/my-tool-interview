@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BookOpen, BrainCircuit, Check, ChevronRight, CircleHelp, FileText, Flame, Gauge, Headphones, LayoutDashboard, Library, Menu, Mic, Play, Plus, Search, Settings, ShieldCheck, Sparkles, Upload, UserRound, X } from 'lucide-react'
-import { answerInterviewApi, demoLogin, fetchInterviews, fetchKnowledge, fetchPendingQuestions, fetchProgress, fetchQuestions, finishInterviewApi, getCurrentUser, importMarkdown, login, logout, publishQuestion, register, resumeInterviewApi, reviewQuestion, searchAll, seedQuestions, startInterviewApi, streamAnswer, techStack, updateQuestion, uploadResume, type CurrentUser, type Difficulty, type Question, type ReviewQuestion, type SearchResults, type Tech } from './api'
+import { BookOpen, BrainCircuit, BriefcaseBusiness, Check, ChevronRight, CircleHelp, FileText, Flame, Gauge, Headphones, LayoutDashboard, Library, Menu, Mic, Play, Plus, Search, Settings, ShieldCheck, Sparkles, Upload, UserRound, X } from 'lucide-react'
 import './styles.css'
+import { answerInterviewApi, createWorkspace, createWorkspaceDocument, demoLogin, fetchInterviews, fetchJobProfile, fetchKnowledge, fetchLlmCredentials, fetchTenants, fetchWorkspaces, fetchPendingQuestions, fetchProgress, fetchQuestions, finishInterviewApi, generateWorkspaceQuestionSet, getCurrentUser, importMarkdown, login, logout, publishQuestion, register, resumeInterviewApi, reviewQuestion, saveJobProfile, saveLlmCredential, seedQuestions, startInterviewApi, streamAnswer, testLlmConfig, testLlmCredential, techStack, updateQuestion, uploadResume, type CurrentUser, type Difficulty, type LlmCredential, type Question, type ReviewQuestion, type Tech, type Tenant, type Workspace } from './api'
+import { KnowledgeLibrary } from './knowledge/KnowledgeLibrary'
 
-type View = 'overview' | 'learn' | 'bank' | 'interview' | 'history' | 'admin'
+type View = 'overview' | 'learn' | 'bank' | 'interview' | 'history' | 'workspaces' | 'admin'
 type InterviewState = { status: 'setup' | 'running' | 'done'; mode: string; difficulty: Difficulty; count: number; index: number; answer: string; feedback: string; apiId?: string | number; turns?: any[]; score?: number | null; scoreDimensions?: string; summary?: string }
 
 const normalizeInterviewDifficulty = (value: unknown, fallback: Difficulty): Difficulty => {
@@ -20,14 +21,15 @@ const currentTurnIndex = (turns: any[] | undefined) => {
   return index < 0 ? turns.length : index
 }
 const nav: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: '总览', icon: LayoutDashboard }, { id: 'learn', label: '技术知识', icon: BookOpen }, { id: 'bank', label: '我的题库', icon: Library }, { id: 'interview', label: '模拟面试', icon: BrainCircuit }, { id: 'history', label: '面试复盘', icon: FileText }, { id: 'admin', label: '管理后台', icon: ShieldCheck },
+  { id: 'overview', label: '总览', icon: LayoutDashboard }, { id: 'workspaces', label: '岗位工作区', icon: BriefcaseBusiness }, { id: 'learn', label: '技术知识', icon: BookOpen }, { id: 'bank', label: '我的题库', icon: Library }, { id: 'interview', label: '模拟面试', icon: BrainCircuit }, { id: 'history', label: '面试复盘', icon: FileText }, { id: 'admin', label: '管理后台', icon: ShieldCheck },
 ]
 
 function App() {
   const [view, setView] = useState<View>('overview'); const [mobileNav, setMobileNav] = useState(false)
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(() => getCurrentUser())
   const [questions, setQuestions] = useState<Question[]>(seedQuestions); const [notice, setNotice] = useState('')
-  const [tech, setTech] = useState<Tech[]>(techStack); const [search, setSearch] = useState(''); const [selectedTech, setSelectedTech] = useState(techStack[0].id)
+  const [tech, setTech] = useState<Tech[]>(techStack); const [search, setSearch] = useState('')
+  const [selectedTech, setSelectedTech] = useState('maven')
   const [interviews, setInterviews] = useState<any[]>([])
   const [progress, setProgress] = useState<any[]>([])
   const [interview, setInterview] = useState<InterviewState>({ status: 'setup', mode: '综合面试', difficulty: '中级', count: 10, index: 0, answer: '', feedback: '' })
@@ -36,7 +38,10 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [dark, setDark] = useState(() => window.localStorage.getItem('interview_theme') === 'dark')
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; window.localStorage.setItem('interview_theme', dark ? 'dark' : 'light') }, [dark])
-  useEffect(() => { fetchQuestions().then((items) => { if (items.length) setQuestions(items) }); fetchKnowledge().then((items) => { if (items.length) { setTech(items); setSelectedTech((selected) => items.some((item) => item.id === selected) ? selected : items[0].id) } }) }, [])
+  useEffect(() => {
+    fetchQuestions().then((items) => { if (items.length) setQuestions(items) })
+    fetchKnowledge().then(setTech)
+  }, [])
   useEffect(() => { if (currentUser) { fetchInterviews().then((list) => setInterviews(Array.isArray(list) ? list : [])).catch(() => { /* not logged in */ }); fetchProgress().then((list) => setProgress(Array.isArray(list) ? list : [])).catch(() => { /* not logged in */ }) } }, [currentUser?.userId])
   const filteredQuestions = useMemo(() => questions.filter((q) => `${q.title} ${q.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase())), [questions, search])
   const toast = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(''), 2600) }
@@ -112,28 +117,155 @@ function App() {
   useEffect(() => { if (currentUser && !currentUser.demo) { void resumeInterview() } }, [currentUser?.userId])
   const updateQuestionInList = (updated: Question) => setQuestions((list) => list.map((item) => item.id === updated.id ? updated : item))
   const streakDays = progress.reduce((max: number, item: any) => Math.max(max, item?.streakDays ?? 0), 0)
-  return <div className="app-shell">
-    <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
+  const visibleNav = nav.filter((item) => item.id !== 'admin' || currentUser?.role === 'ADMIN')
+  const knowledgeMode = view === 'learn'
+  const navigate = (next: View) => {
+    setView(next)
+    setMobileNav(false)
+  }
+  const menuButton = <button className="icon-btn menu-btn" aria-label="应用菜单"
+    aria-expanded={mobileNav} aria-controls="app-sidebar" onClick={() => setMobileNav(!mobileNav)}>
+    <Menu size={20} />
+  </button>
+  const themeButton = <button className="icon-btn" title="切换主题" aria-label="切换主题"
+    onClick={() => setDark(!dark)}>{dark ? '☼' : '◐'}</button>
+  const authButton = currentUser
+    ? <button className="outline-btn" onClick={handleLogout}>退出</button>
+    : <button className="outline-btn real-login-btn" onClick={() => setAuthOpen(true)}><UserRound size={15} />登录</button>
+  return <div className={knowledgeMode ? 'app-shell knowledge-mode' : 'app-shell'}>
+    <aside id="app-sidebar" className={`sidebar ${mobileNav ? 'open' : ''}`}>
       <div className="brand"><div className="brand-mark"><Sparkles size={16} /></div><span>INTERVIEW CRAFT</span></div>
       <div className="profile-mini"><div className="avatar">{currentUser?.login?.slice(0, 1).toUpperCase() ?? '林'}</div><div><strong>{currentUser?.login ?? '未登录用户'}</strong><span>{currentUser?.demo ? '演示管理员' : currentUser ? `${currentUser.role} · 已登录` : '请登录保存学习记录'}</span></div></div>
-      <nav>{nav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => { setView(id); setMobileNav(false) }}><Icon size={18} /><span>{label}</span>{id === 'admin' && <em>NEW</em>}</button>)}</nav>
+      <nav>{visibleNav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} /><span>{label}</span>{id === 'admin' && <em>NEW</em>}</button>)}</nav>
       <div className="sidebar-bottom">{streakDays > 0 && <div className="streak"><Flame size={17} /><div><b>{streakDays} 天</b><span>连续学习</span></div><ChevronRight size={15} /></div>}<button className="settings" onClick={() => setSettingsOpen(true)}><Settings size={17} />设置</button></div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><button className="icon-btn menu-btn" onClick={() => setMobileNav(!mobileNav)}><Menu size={20} /></button><div className="breadcrumb"><span>工作台</span><ChevronRight size={14} /><strong>{nav.find((n) => n.id === view)?.label}</strong></div><div className="top-actions"><div className="ai-status"><span className="status-dot" />{currentUser?.demo ? '演示账号' : currentUser ? `${currentUser.role} · 已登录` : '未登录'}</div><button className="icon-btn" title="帮助"><CircleHelp size={19} /></button><button className="icon-btn" title="切换主题" onClick={() => setDark(!dark)}>{dark ? '☼' : '◐'}</button>{currentUser ? <button className="outline-btn" onClick={handleLogout}>退出</button> : <><button className="outline-btn real-login-btn" onClick={() => setAuthOpen(true)}><UserRound size={15} />登录</button><button className="demo-login-btn" onClick={handleDemoLogin}>演示</button></>}<div className="avatar avatar-sm">{currentUser?.login?.slice(0, 1).toUpperCase() ?? '林'}</div></div></header>
+      {knowledgeMode ? <header className="knowledge-topbar">
+        {menuButton}
+        <button className="knowledge-brand" onClick={() => navigate('overview')}>
+          <span className="knowledge-brand-mark"><Sparkles size={16} /></span>InterviewCraft
+        </button>
+        <nav className="knowledge-product-nav" aria-label="应用导航">
+          {visibleNav.map(({ id, label }) => <button key={id} aria-current={view === id ? 'page' : undefined}
+            onClick={() => navigate(id)}>{label}</button>)}
+        </nav>
+        <div className="knowledge-account-actions">
+          {themeButton}
+          <button className="icon-btn" title="设置" aria-label="设置" onClick={() => setSettingsOpen(true)}><Settings size={17} /></button>
+          {authButton}
+        </div>
+      </header> : <header className="topbar">
+        {menuButton}
+        <div className="breadcrumb"><span>工作台</span><ChevronRight size={14} /><strong>{nav.find((n) => n.id === view)?.label}</strong></div>
+        <div className="top-actions">
+          <div className="ai-status"><span className="status-dot" />{currentUser?.demo ? '演示账号' : currentUser ? `${currentUser.role} · 已登录` : '未登录'}</div>
+          <button className="icon-btn" title="帮助"><CircleHelp size={19} /></button>
+          {themeButton}
+          {authButton}
+          <div className="avatar avatar-sm">{currentUser?.login?.slice(0, 1).toUpperCase() ?? '林'}</div>
+        </div>
+      </header>}
       {notice && <div className="toast"><Check size={15} />{notice}</div>}
-      <div className="page-wrap">{view === 'overview' && <Overview onNavigate={setView} tech={tech} interviews={interviews} progress={progress} currentUser={currentUser} />}{view === 'learn' && <Learn techStack={tech} selected={selectedTech} onSelect={setSelectedTech} onNavigate={setView} />}{view === 'bank' && <Bank questions={filteredQuestions} search={search} setSearch={setSearch} onImport={() => setImportOpen(true)} onToast={toast} currentUser={currentUser} onQuestionChanged={updateQuestionInList} />}{view === 'interview' && <Interview state={interview} setState={setInterview} start={startInterview} submit={submitAnswer} finish={finishInterview} />}{view === 'history' && <History setInterview={setInterview} setView={setView} />}{view === 'admin' && <Admin isAdmin={currentUser?.role === 'ADMIN'} onToast={toast} />}</div>
+      {knowledgeMode ? <KnowledgeLibrary topics={tech} selected={selectedTech} onSelect={setSelectedTech}
+        onOpenQuestion={(title) => { setSearch(title); navigate('bank') }} />
+        : <div className="page-wrap">
+          {view === 'overview' && <Overview onNavigate={navigate} tech={tech} interviews={interviews} progress={progress} currentUser={currentUser} />}
+          {view === 'workspaces' && <Workspaces currentUser={currentUser} onToast={toast} />}
+          {view === 'bank' && <Bank questions={filteredQuestions} search={search} setSearch={setSearch} onImport={() => setImportOpen(true)} onToast={toast} currentUser={currentUser} onQuestionChanged={updateQuestionInList} />}
+          {view === 'interview' && <Interview state={interview} setState={setInterview} start={startInterview} submit={submitAnswer} finish={finishInterview} />}
+          {view === 'history' && <History setInterview={setInterview} setView={setView} />}
+          {view === 'admin' && currentUser?.role === 'ADMIN' && <Admin isAdmin onToast={toast} />}
+        </div>}
     </main>
     {importOpen && <ImportModal onClose={() => setImportOpen(false)} onImported={(items) => { setQuestions((q) => [...items, ...q]); setImportOpen(false); toast(`已导入 ${items.length} 道题目`) }} />}
     {authOpen && <AuthModal onClose={() => setAuthOpen(false)} onAuthenticated={(user, message) => { setCurrentUser(user); setAuthOpen(false); toast(message) }} />}
-    {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} dark={dark} setDark={setDark} currentUser={currentUser} />}
+    {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} dark={dark} setDark={setDark} currentUser={currentUser} onToast={toast} />}
   </div>
+}
+
+function Workspaces({ currentUser, onToast }: { currentUser: CurrentUser | null; onToast: (message: string) => void }) {
+  const [tenants, setTenants] = useState<Tenant[]>([])
+  const [tenantId, setTenantId] = useState<number | string | null>(null)
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [name, setName] = useState('')
+  const [companyName, setCompanyName] = useState('')
+  const [positionName, setPositionName] = useState('')
+  const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null)
+  const [jdText, setJdText] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [generating, setGenerating] = useState(false)
+  const [generated, setGenerated] = useState<any[]>([])
+  const [loading, setLoading] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!currentUser || currentUser.demo) return
+    setLoading(true)
+    fetchTenants()
+      .then((items) => {
+        setTenants(items)
+        setTenantId(items[0]?.id ?? null)
+      })
+      .catch(() => setError('无法读取租户信息，请重新登录后重试。'))
+      .finally(() => setLoading(false))
+  }, [currentUser?.userId])
+
+  useEffect(() => {
+    if (tenantId == null) return
+    fetchWorkspaces(tenantId).then(setWorkspaces).catch(() => setError('无法读取岗位工作区。'))
+  }, [tenantId])
+
+  useEffect(() => {
+    if (!selectedWorkspace) return
+    fetchJobProfile(selectedWorkspace.id).then((profile) => setJdText(profile?.jd_text ?? profile?.jdText ?? '')).catch(() => setJdText(''))
+  }, [selectedWorkspace?.id])
+
+  const create = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (tenantId == null || !name.trim()) return
+    setCreating(true)
+    setError('')
+    try {
+      const created = await createWorkspace(tenantId, { name: name.trim(), companyName: companyName.trim(), positionName: positionName.trim() })
+      setWorkspaces((items) => [created, ...items])
+      setName(''); setCompanyName(''); setPositionName('')
+      onToast(created.status === 'READY' ? '岗位工作区已创建' : '工作区已创建，数据库正在准备中')
+    } catch { setError('创建工作区失败，请确认租户和数据库配置。') } finally { setCreating(false) }
+  }
+
+  const saveProfile = async () => {
+    if (!selectedWorkspace || !jdText.trim()) { setError('请先填写岗位 JD。'); return }
+    setSavingProfile(true); setError('')
+    try { await saveJobProfile(selectedWorkspace.id, { companyName: selectedWorkspace.companyName, positionName: selectedWorkspace.positionName, jdText }); onToast('岗位 JD 已保存') }
+    catch { setError('岗位 JD 保存失败，请确认工作区数据库已就绪。') }
+    finally { setSavingProfile(false) }
+  }
+
+  const generate = async () => {
+    if (!selectedWorkspace) return
+    setGenerating(true); setError('')
+    try { const result = await generateWorkspaceQuestionSet(selectedWorkspace.id, 10); setGenerated(Array.isArray(result?.questions) ? result.questions : []); onToast(`已生成 ${result?.count ?? 0} 道岗位题目`) }
+    catch { setError('题目生成失败，请先保存 JD 并配置自己的 LLM Token。') }
+    finally { setGenerating(false) }
+  }
+
+  if (!currentUser) return <div className="empty-state"><BriefcaseBusiness size={28} /><h2>请先登录</h2><p>登录后可以创建自己的岗位工作区。</p></div>
+  if (currentUser.demo) return <div className="empty-state"><BriefcaseBusiness size={28} /><h2>演示账号不支持工作区</h2><p>请使用真实账号登录后创建岗位工作区。</p></div>
+  return <>
+    <div className="page-title"><div><p className="eyebrow">JOB WORKSPACES</p><h1>岗位工作区</h1><p>每个岗位拥有独立资料、题库和模拟面试。</p></div><div className="workspace-count">{workspaces.length} 个岗位</div></div>
+    {tenants.length > 1 && <label className="workspace-select"><span>当前租户</span><select value={String(tenantId ?? '')} onChange={(event) => setTenantId(event.target.value)}>{tenants.map((tenant) => <option key={String(tenant.id)} value={String(tenant.id)}>{tenant.name}</option>)}</select></label>}
+    <div className="workspace-layout">
+      <form className="workspace-create" onSubmit={create}><div className="aside-label"><Plus size={15} />新建岗位</div><label className="auth-field"><span>工作区名称</span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：腾讯 Java 后端" required /></label><label className="auth-field"><span>公司</span><input value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="可选" /></label><label className="auth-field"><span>岗位</span><input value={positionName} onChange={(event) => setPositionName(event.target.value)} placeholder="可选" /></label><button className="primary-btn" disabled={creating}>{creating ? '创建中...' : '创建工作区'}<ChevronRight size={16} /></button></form>
+      <div className="workspace-list">{loading ? <p className="loading-note">正在读取工作区...</p> : workspaces.length === 0 ? <div className="empty-state compact"><BriefcaseBusiness size={25} /><h2>还没有岗位工作区</h2><p>创建一个岗位后上传 JD、简历和面经。</p></div> : workspaces.map((workspace) => <article className={`workspace-card ${selectedWorkspace?.id === workspace.id ? 'selected' : ''}`} key={workspace.id} onClick={() => setSelectedWorkspace(workspace)}><div className="workspace-card-mark"><BriefcaseBusiness size={18} /></div><div><b>{workspace.name}</b><span>{[workspace.companyName, workspace.positionName].filter(Boolean).join(' · ') || '尚未填写岗位信息'}</span><small>{workspace.status === 'READY' ? '独立数据库已就绪' : workspace.status === 'FAILED' ? '数据库初始化失败' : '数据库准备中'}</small></div><span className="done-tag">{workspace.status}</span></article>)}</div>
+    </div>
+    {selectedWorkspace && <section className="workspace-detail"><div className="section-heading"><div><p className="eyebrow">WORKSPACE CONTEXT</p><h2>{selectedWorkspace.name}</h2><p>保存 JD 后，模型会根据当前岗位生成专属题目。</p></div><span className="pill">{selectedWorkspace.status}</span></div><label className="auth-field"><span>岗位 JD</span><textarea value={jdText} onChange={(event) => setJdText(event.target.value)} placeholder="粘贴岗位描述、技术要求和职责..." /></label><div className="workspace-detail-actions"><button className="outline-btn" onClick={() => void saveProfile()} disabled={savingProfile}>{savingProfile ? '保存中...' : '保存 JD'}</button><button className="primary-btn" onClick={() => void generate()} disabled={generating || selectedWorkspace.status !== 'READY'}>{generating ? '生成中...' : '生成岗位题目'}<Sparkles size={15} /></button></div>{generated.length > 0 && <div className="generated-list">{generated.map((item, index) => <article key={`${item.id ?? index}`}><b>{index + 1}. {item.title}</b><p>{item.reference_answer ?? item.referenceAnswer ?? ''}</p></article>)}</div>}</section>}
+    {error && <p className="auth-error">{error}</p>}
+  </>
 }
 
 function Overview({ onNavigate, tech, interviews, progress, currentUser }: { onNavigate: (v: View) => void; tech: Tech[]; interviews: any[]; progress: any[]; currentUser: CurrentUser | null }) { const completed = interviews.filter((item) => item?.status === 'COMPLETED'); const average = completed.length ? Math.round(completed.reduce((sum, item) => sum + (item.score ?? 0), 0) / completed.length) : null; const answered = interviews.reduce((sum, item) => sum + (Array.isArray(item?.turns) ? item.turns.filter((turn: any) => turn?.answer != null && turn.answer !== '').length : 0), 0); const masteryBySlug: Record<string, number> = {}; progress.forEach((item) => { if (item?.technology) masteryBySlug[String(item.technology)] = item.mastery ?? 0 }); const techWithMastery = tech.map((item) => ({ ...item, mastery: masteryBySlug[item.id] ?? 0 })); const overall = average ?? (techWithMastery.length ? Math.round(techWithMastery.reduce((sum, item) => sum + item.mastery, 0) / techWithMastery.length) : null); return <><section className="hero"><div><p className="eyebrow">WEDNESDAY · 12 AUG 2026</p><h1>把每一次回答，<br /><span>练成你的底气。</span></h1><p className="hero-copy">从理解技术，到说清楚项目。这里是你的全栈面试训练场。</p><button className="primary-btn" onClick={() => onNavigate('interview')}><Play size={16} fill="currentColor" />开始一次模拟面试</button></div><div className="hero-orbit"><div className="orbit-core"><Gauge size={26} /><b>{overall != null ? overall : '—'}</b><span>综合掌握度</span></div><div className="orbit-ring ring-one" /><div className="orbit-ring ring-two" /></div></section><section className="stats-grid"><Stat icon={BrainCircuit} label="模拟面试" value={String(interviews.length)} suffix="场" trend={average != null ? `平均 ${average} 分` : '暂无完成记录'} /><Stat icon={Check} label="已答题目" value={String(answered)} suffix="题" trend="基于面试记录统计" /><Stat icon={Gauge} label="平均得分" value={average != null ? String(average) : '—'} suffix="分" trend={completed.length ? `${completed.length} 场已完成` : '完成一场后显示'} /></section><div className="section-heading"><div><p className="eyebrow">YOUR PATH</p><h2>继续你的学习路径</h2></div><button className="text-btn" onClick={() => onNavigate('learn')}>查看全部 <ChevronRight size={15} /></button></div>{progress.length === 0 && <p className="mastery-hint">{currentUser ? '完成一场模拟面试后，这里会显示你的技术掌握度。' : '登录后开始练习。'}</p>}<div className="tech-grid">{techWithMastery.slice(0, 4).map((item) => <article className="tech-card" key={item.id} onClick={() => onNavigate('learn')}><div className="tech-card-top"><span className="tech-icon" style={{ background: `${item.accent}18`, color: item.accent }}>{item.name.split(/[ /+]/)[0].slice(0, 2)}</span><span className="percent">{item.mastery > 0 ? `${item.mastery}%` : '未练习'}</span></div><h3>{item.name}</h3><p>{item.summary}</p><div className="progress"><span style={{ width: `${item.mastery}%`, background: item.accent }} /></div><footer><span>{item.lessons.length} 个章节</span><span className="continue">继续学习 <ChevronRight size={14} /></span></footer></article>)}</div></> }
 function Stat({ icon: Icon, label, value, suffix, trend }: { icon: typeof Flame; label: string; value: string; suffix: string; trend: string }) { return <div className="stat-card"><div className="stat-icon"><Icon size={17} /></div><div><span>{label}</span><strong>{value}<small>{suffix}</small></strong><em>{trend}</em></div></div> }
-
-function Learn({ techStack, selected, onSelect, onNavigate }: { techStack: Tech[]; selected: string; onSelect: (id: string) => void; onNavigate: (v: View) => void }) { const [searchQuery, setSearchQuery] = useState(''); const [searchResults, setSearchResults] = useState<SearchResults | null>(null); const [searching, setSearching] = useState(false); const tech = techStack.find((t) => t.id === selected) ?? techStack[0]; if (!tech) return null; const content = tech.beginnerContent || tech.lessons[0] || tech.summary; const usage = tech.projectUsage || tech.lessons[1] || ''; const runSearch = async () => { const q = searchQuery.trim(); if (!q) { setSearchResults(null); return } setSearching(true); try { setSearchResults(await searchAll(q)) } finally { setSearching(false) } }; return <><div className="page-title"><div><p className="eyebrow">KNOWLEDGE BASE</p><h1>技术知识</h1><p>把复杂的后端系统，拆成你能讲清楚的每一步。</p></div><div className="search-box"><Search size={17} /><input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void runSearch() }} placeholder="搜索题目或技术概念，回车搜索..." /></div></div>{searchResults && <div className="search-results"><div className="search-results-head"><span>搜索 “{searchQuery.trim()}” 的结果</span><button className="text-btn" onClick={() => setSearchResults(null)}>清除</button></div>{searching ? <p className="loading-note">搜索中...</p> : (searchResults.questions.length === 0 && searchResults.knowledge.length === 0) ? <p className="loading-note">没有找到相关内容。</p> : <>{searchResults.knowledge.length > 0 && <div className="search-group"><b>技术知识</b>{searchResults.knowledge.map((item) => <article className="question-row" key={item.id} onClick={() => { onSelect(item.id); setSearchResults(null) }}><div className="q-main"><div className="q-meta"><span className="difficulty 中级">{item.category}</span><span>技术知识</span></div><h3>{item.name}</h3><p className="question-hint">{item.summary}</p></div><ChevronRight size={17} /></article>)}</div>}{searchResults.questions.length > 0 && <div className="search-group"><b>面试题目</b>{searchResults.questions.map((item) => <article className="question-row" key={String(item.id)} onClick={() => onNavigate('bank')}><div className="q-main"><div className="q-meta"><span className={`difficulty ${item.difficulty ?? '中级'}`}>{item.difficulty ?? '中级'}</span><span>公共题库</span></div><h3>{item.title}</h3></div><ChevronRight size={17} /></article>)}</div>}</>}</div>}<div className="learn-layout"><div className="tech-list">{techStack.map((t) => <button key={t.id} className={t.id === selected ? 'selected' : ''} onClick={() => onSelect(t.id)}><span className="tech-dot" style={{ background: t.accent }} /><span><b>{t.name}</b><small>{t.category}</small></span><strong>{t.mastery}</strong></button>)}</div><article className="lesson-panel"><div className="lesson-head"><div><span className="pill">{tech.category}</span><h2>{tech.name}</h2><p>{tech.summary}</p></div><div className="mastery-ring" style={{ '--value': `${tech.mastery * 3.6}deg`, borderColor: tech.accent } as React.CSSProperties}><b>{tech.mastery}</b><small>掌握度</small></div></div><div className="knowledge-copy"><h3>从零理解</h3><p>{content}</p>{usage && <><h3>项目里怎么用</h3><p>{usage}</p></>}{tech.relatedSlugs?.length ? <div className="related-tech">{tech.relatedSlugs.map((slug) => <span key={slug}>#{slug}</span>)}</div> : null}</div><button className="primary-btn" onClick={() => onSelect(tech.id)}><BookOpen size={16} />继续学习</button></article></div></> }
 
 function Bank({ questions, search, setSearch, onImport, onToast, currentUser, onQuestionChanged }: { questions: Question[]; search: string; setSearch: (s: string) => void; onImport: () => void; onToast: (s: string) => void; currentUser: CurrentUser | null; onQuestionChanged: (q: Question) => void }) {
   const [editing, setEditing] = useState<Question | null>(null)
@@ -257,7 +389,7 @@ function AuthModal({ onClose, onAuthenticated }: { onClose: () => void; onAuthen
       const result = mode === 'login'
         ? await login(account, password, remember)
         : await register(isEmail ? { email: account, password } : { phone, password })
-      onAuthenticated({ userId: result.userId, role: result.role, login: account }, mode === 'login' ? '登录成功，已同步你的学习记录。' : '注册成功，欢迎开始面试训练。')
+      onAuthenticated({ userId: result.userId, role: result.role, login: result.login ?? account }, mode === 'login' ? '登录成功，已同步你的学习记录。' : '注册成功，欢迎开始面试训练。')
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : ''
       if (message.includes('401')) setError('账号或密码不正确。')
@@ -268,16 +400,65 @@ function AuthModal({ onClose, onAuthenticated }: { onClose: () => void; onAuthen
     }
   }
 
-  return <div className="modal-backdrop auth-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><section className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div className="modal-head"><div><p className="eyebrow">ACCOUNT</p><h2 id="auth-title">{mode === 'login' ? '登录你的账号' : '创建新账号'}</h2></div><button className="icon-btn" type="button" title="关闭" onClick={onClose}><X size={19} /></button></div><div className="auth-tabs" role="tablist" aria-label="账号操作"><button className={mode === 'login' ? 'active' : ''} type="button" onClick={() => changeMode('login')}>登录</button><button className={mode === 'register' ? 'active' : ''} type="button" onClick={() => changeMode('register')}>注册</button></div><form className="auth-form" onSubmit={submit}><label className="auth-field"><span>邮箱或手机号</span><input autoFocus autoComplete={mode === 'login' ? 'username' : 'email'} inputMode="email" value={identity} onChange={(event) => setIdentity(event.target.value)} placeholder="name@example.com / 13800138000" disabled={submitting} /></label><label className="auth-field"><span>密码</span><input type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="至少 6 位" disabled={submitting} /></label>{mode === 'login' && <label className="remember-row"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} disabled={submitting} /><span>记住登录状态</span></label>}{error && <p className="auth-error" role="alert">{error}</p>}<button className="primary-btn auth-submit" disabled={submitting} type="submit">{submitting ? '正在处理...' : mode === 'login' ? '登录并进入' : '注册并进入'}<ChevronRight size={16} /></button></form><div className="auth-demo"><span>后端未启动时，可以使用演示账号继续体验。</span><button type="button" onClick={() => { void demoLogin().then((user) => onAuthenticated(user, '已进入演示账号：admin@example.com')) }}>使用演示账号</button></div></section></div>
+  return <div className="modal-backdrop auth-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><section className="modal auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><div className="modal-head"><div><p className="eyebrow">ACCOUNT</p><h2 id="auth-title">{mode === 'login' ? '登录你的账号' : '创建新账号'}</h2></div><button className="icon-btn" type="button" title="关闭" onClick={onClose}><X size={19} /></button></div><div className="auth-tabs" role="tablist" aria-label="账号操作"><button className={mode === 'login' ? 'active' : ''} type="button" onClick={() => changeMode('login')}>登录</button><button className={mode === 'register' ? 'active' : ''} type="button" onClick={() => changeMode('register')}>注册</button></div><form className="auth-form" onSubmit={submit}><label className="auth-field"><span>邮箱或手机号</span><input autoFocus autoComplete={mode === 'login' ? 'username' : 'email'} inputMode="email" value={identity} onChange={(event) => setIdentity(event.target.value)} placeholder="name@example.com / 13800138000" disabled={submitting} /></label><label className="auth-field"><span>密码</span><input type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="至少 6 位" disabled={submitting} /></label>{mode === 'login' && <label className="remember-row"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} disabled={submitting} /><span>记住登录状态</span></label>}{error && <p className="auth-error" role="alert">{error}</p>}<button className="primary-btn auth-submit" disabled={submitting} type="submit">{submitting ? '正在处理...' : mode === 'login' ? '登录并进入' : '注册并进入'}<ChevronRight size={16} /></button></form></section></div>
 }
 
-function SettingsModal({ onClose, dark, setDark, currentUser }: { onClose: () => void; dark: boolean; setDark: (dark: boolean) => void; currentUser: CurrentUser | null }) {
+function LlmSettings({ currentUser, onToast }: { currentUser: CurrentUser | null; onToast: (message: string) => void }) {
+  const [credentials, setCredentials] = useState<LlmCredential[]>([])
+  const [provider, setProvider] = useState('DEEPSEEK')
+  const [baseUrl, setBaseUrl] = useState('https://api.deepseek.com')
+  const [modelName, setModelName] = useState('deepseek-chat')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!currentUser || currentUser.demo) return
+    fetchLlmCredentials().then((items) => {
+      setCredentials(items)
+      const current = items[0]
+      if (current) { setProvider(current.provider); setBaseUrl(current.baseUrl); setModelName(current.modelName) }
+    }).catch(() => setError('无法读取 LLM 配置。'))
+  }, [currentUser?.userId])
+
+  const payload = { provider, baseUrl, modelName, token }
+  const test = async () => {
+    if (!token.trim()) { setError('请先填写 Token。'); return }
+    setBusy(true); setError('')
+    try {
+      const result = await testLlmConfig(payload)
+      if (result.success) onToast('LLM 连接测试成功')
+      else setError(result.message ?? 'LLM 连接失败')
+    } catch { setError('LLM 连接失败，请检查地址、模型和 Token。') } finally { setBusy(false) }
+  }
+  const save = async () => {
+    if (!token.trim()) { setError('保存时需要重新填写 Token。'); return }
+    setBusy(true); setError('')
+    try {
+      const saved = await saveLlmCredential(payload)
+      setCredentials([saved]); setToken(''); onToast('LLM 配置已保存')
+    } catch { setError('保存失败，请检查配置。') } finally { setBusy(false) }
+  }
+  const testSaved = async (id: number | string) => {
+    setBusy(true); setError('')
+    try {
+      const result = await testLlmCredential(id)
+      if (result.success) { onToast('已使用已保存 Token 测试成功'); setCredentials((items) => items.map((item) => item.id === id ? { ...item, status: 'ACTIVE', lastError: undefined } : item)) }
+      else setError(result.message ?? 'LLM 连接失败')
+    } catch { setError('保存的 LLM 配置测试失败。') } finally { setBusy(false) }
+  }
+  if (!currentUser) return <div className="settings-block"><div className="settings-label"><b>LLM 配置</b><span>登录后填写自己的模型 Token</span></div></div>
+  if (currentUser.demo) return <div className="settings-block"><div className="settings-label"><b>LLM 配置</b><span>演示账号不保存真实 Token，请使用注册账号</span></div></div>
+  return <div className="settings-block"><div className="settings-label"><b>我的 LLM</b><span>Token 仅绑定当前账号，页面只显示连接状态</span></div><div className="llm-form"><label className="auth-field"><span>提供商</span><select value={provider} onChange={(event) => { const value = event.target.value; setProvider(value); if (value === 'DEEPSEEK') { setBaseUrl('https://api.deepseek.com'); setModelName('deepseek-chat') } }}><option value="DEEPSEEK">DeepSeek</option><option value="OPENAI_COMPATIBLE">OpenAI 兼容接口</option></select></label><label className="auth-field"><span>Base URL</span><input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.deepseek.com" /></label><label className="auth-field"><span>模型</span><input value={modelName} onChange={(event) => setModelName(event.target.value)} placeholder="deepseek-chat" /></label><label className="auth-field"><span>Token</span><input type="password" value={token} onChange={(event) => setToken(event.target.value)} placeholder={credentials[0]?.tokenLast4 ? `已保存 Token ····${credentials[0].tokenLast4}` : 'sk-...'} /></label><div className="llm-actions"><button type="button" className="outline-btn" onClick={() => void test()} disabled={busy}>{busy ? '测试中...' : '测试连接'}</button><button type="button" className="primary-btn" onClick={() => void save()} disabled={busy}>保存配置</button>{credentials[0] && <button type="button" className="text-btn" onClick={() => void testSaved(credentials[0].id)} disabled={busy}>测试已保存配置</button>}</div>{credentials[0] && <p className="llm-status">状态：{credentials[0].status === 'ACTIVE' ? '已连接' : credentials[0].status === 'FAILED' ? '连接失败' : '未测试'}{credentials[0].tokenLast4 ? ` · Token 尾号 ${credentials[0].tokenLast4}` : ''}</p>}{error && <p className="auth-error">{error}</p>}</div></div>
+}
+
+function SettingsModal({ onClose, dark, setDark, currentUser, onToast }: { onClose: () => void; dark: boolean; setDark: (dark: boolean) => void; currentUser: CurrentUser | null; onToast: (message: string) => void }) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
-  return <div className="modal-backdrop auth-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><section className="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-head"><div><p className="eyebrow">SETTINGS</p><h2 id="settings-title">设置</h2></div><button className="icon-btn" type="button" title="关闭" onClick={onClose}><X size={19} /></button></div><div className="settings-block"><div className="settings-label"><b>主题</b><span>选择工作台外观，偏好保存在本地</span></div><div className="segmented settings-theme"><button type="button" className={!dark ? 'selected' : ''} onClick={() => setDark(false)}>亮色</button><button type="button" className={dark ? 'selected' : ''} onClick={() => setDark(true)}>暗色</button></div></div><div className="settings-block"><div className="settings-label"><b>账号</b><span>{currentUser ? `${currentUser.login ?? `用户 ${currentUser.userId}`} · ${currentUser.role}${currentUser.demo ? '（演示账号）' : ''}` : '请登录'}</span></div></div><div className="settings-block"><div className="settings-label"><b>关于</b><span>INTERVIEW CRAFT · 版本 0.1.0</span></div><p className="settings-about">面试助手工作台：登录、题库、模拟面试、复盘与管理。后端服务：http://localhost:8080（经 /api 代理）。</p></div></section></div>
+  return <div className="modal-backdrop auth-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><section className="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><div className="modal-head"><div><p className="eyebrow">SETTINGS</p><h2 id="settings-title">设置</h2></div><button className="icon-btn" type="button" title="关闭" onClick={onClose}><X size={19} /></button></div><div className="settings-block"><div className="settings-label"><b>主题</b><span>选择工作台外观，偏好保存在本地</span></div><div className="segmented settings-theme"><button type="button" className={!dark ? 'selected' : ''} onClick={() => setDark(false)}>亮色</button><button type="button" className={dark ? 'selected' : ''} onClick={() => setDark(true)}>暗色</button></div></div><div className="settings-block"><div className="settings-label"><b>账号</b><span>{currentUser ? `${currentUser.login ?? `用户 ${currentUser.userId}`} · ${currentUser.role}${currentUser.demo ? '（演示账号）' : ''}` : '请登录'}</span></div></div><LlmSettings currentUser={currentUser} onToast={onToast} /><div className="settings-block"><div className="settings-label"><b>关于</b><span>INTERVIEW CRAFT · 版本 0.1.0</span></div><p className="settings-about">面试助手工作台：登录、题库、模拟面试、复盘与管理。</p></div></section></div>
 }
 
 function ImportModal({ onClose, onImported }: { onClose: () => void; onImported: (q: Question[]) => void }) {

@@ -25,6 +25,7 @@ frontend/dist/
 # Logs & OS noise
 *.log
 *.pid
+.deploy/
 .DS_Store
 Thumbs.db
 

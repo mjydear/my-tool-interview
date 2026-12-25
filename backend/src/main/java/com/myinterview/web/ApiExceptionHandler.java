@@ -14,6 +14,10 @@ public class ApiExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
     @ExceptionHandler(IllegalArgumentException.class) public org.springframework.http.ResponseEntity<?> badRequest(Exception e) { return org.springframework.http.ResponseEntity.badRequest().body(Map.of("error", e.getMessage())); }
     @ExceptionHandler(IllegalStateException.class) public org.springframework.http.ResponseEntity<?> conflict(Exception e) { return org.springframework.http.ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", e.getMessage())); }
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public org.springframework.http.ResponseEntity<?> denied(Exception e) {
+        return org.springframework.http.ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+    }
     @ExceptionHandler(MethodArgumentNotValidException.class) public org.springframework.http.ResponseEntity<?> validation(MethodArgumentNotValidException e) {
         String message = e.getBindingResult().getFieldErrors().stream().findFirst()
                 .map(fieldError -> fieldError.getDefaultMessage() != null ? fieldError.getDefaultMessage() : "参数校验失败")

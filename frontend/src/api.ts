@@ -84,6 +84,7 @@ type AuthTokenResponse = {
   refreshToken?: string
   userId: number
   role: string
+  login?: string
 }
 
 let refreshInFlight: Promise<boolean> | null = null
@@ -111,7 +112,7 @@ function storeSession(result: AuthTokenResponse) {
   window.localStorage.setItem(ACCESS_TOKEN_KEY, result.accessToken)
   if (result.refreshToken) window.localStorage.setItem(REFRESH_TOKEN_KEY, result.refreshToken)
   else window.localStorage.removeItem(REFRESH_TOKEN_KEY)
-  window.localStorage.setItem(USER_KEY, JSON.stringify({ userId: result.userId, role: result.role }))
+  window.localStorage.setItem(USER_KEY, JSON.stringify({ userId: result.userId, role: result.role, login: result.login }))
 }
 
 async function refreshSession(): Promise<boolean> {
@@ -349,6 +350,62 @@ export async function streamAnswer(
 }
 
 export type CurrentUser = { userId: number | string; role: string; login?: string; demo?: boolean }
+
+export type Tenant = { id: number | string; tenantType?: string; name: string; ownerUserId?: number | string; status?: string; planCode?: string }
+export type Workspace = { id: string; tenantId: number | string; ownerUserId?: number | string; name: string; companyName?: string; positionName?: string; status: string; isolationMode?: string; createdAt?: string; updatedAt?: string }
+export type LlmCredential = { id: number | string; provider: string; baseUrl: string; modelName: string; tokenLast4?: string; status: string; lastTestedAt?: string; lastError?: string }
+
+export async function fetchTenants(): Promise<Tenant[]> {
+  const data = await apiRequest<any[]>('/tenants')
+  return Array.isArray(data) ? data : []
+}
+
+export async function fetchWorkspaces(tenantId: number | string): Promise<Workspace[]> {
+  const data = await apiRequest<any[]>(`/tenants/${tenantId}/workspaces`)
+  return Array.isArray(data) ? data : []
+}
+
+export async function createWorkspace(tenantId: number | string, payload: { name: string; companyName?: string; positionName?: string }): Promise<Workspace> {
+  return apiRequest<Workspace>(`/tenants/${tenantId}/workspaces`, { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export async function fetchJobProfile(workspaceId: string): Promise<any> {
+  return apiRequest<any>(`/workspaces/${workspaceId}/job-profile`)
+}
+
+export async function saveJobProfile(workspaceId: string, payload: { companyName?: string; positionName?: string; jdText: string }): Promise<any> {
+  return apiRequest<any>(`/workspaces/${workspaceId}/job-profile`, { method: 'PUT', body: JSON.stringify(payload) })
+}
+
+export async function createWorkspaceDocument(workspaceId: string, payload: { documentType: string; fileName?: string; sourceUrl?: string; sourcePlatform?: string; content: string }): Promise<any> {
+  return apiRequest<any>(`/workspaces/${workspaceId}/documents`, { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export async function generateWorkspaceQuestionSet(workspaceId: string, count = 10): Promise<any> {
+  return apiRequest<any>(`/workspaces/${workspaceId}/question-sets`, { method: 'POST', body: JSON.stringify({ count }) })
+}
+
+export async function fetchLlmCredentials(): Promise<LlmCredential[]> {
+  const data = await apiRequest<any[]>('/me/llm-credentials')
+  return Array.isArray(data) ? data : []
+}
+
+export async function saveLlmCredential(payload: { provider: string; baseUrl: string; modelName: string; token: string }): Promise<LlmCredential> {
+  return apiRequest<LlmCredential>('/me/llm-credentials', { method: 'PUT', body: JSON.stringify(payload) })
+}
+
+export async function testLlmConfig(payload: { provider: string; baseUrl: string; modelName: string; token: string }): Promise<{ success?: boolean; message?: string }> {
+  return apiRequest<{ success?: boolean; message?: string }>('/me/llm-credentials/test', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+export async function testLlmCredential(id: number | string): Promise<{ success?: boolean; message?: string; status?: string }> {
+  return apiRequest<{ success?: boolean; message?: string; status?: string }>(`/me/llm-credentials/${id}/test`, { method: 'POST' })
+}
+
+export async function deleteLlmCredential(id: number | string): Promise<void> {
+  await apiRequest<void>(`/me/llm-credentials/${id}`, { method: 'DELETE' })
+}
+
 export function getCurrentUser(): CurrentUser | null {
   const raw = window.localStorage.getItem('interview_user')
   if (!raw) return null

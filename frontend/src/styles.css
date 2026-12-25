@@ -23,3 +23,29 @@
 .mastery-hint { margin:-10px 0 16px; color:var(--muted); font-size:11px; line-height:1.6; background:#f5f8f7; border:1px dashed var(--line); border-radius:6px; padding:10px 12px; } :root[data-theme='dark'] .mastery-hint { background:#132d2e; }
 .settings-modal { width:min(430px,100%); } .settings-block { padding:15px 0; border-bottom:1px solid var(--line); } .settings-block:last-child { border-bottom:0; } .settings-label { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:10px; } .settings-label b { font-size:12px; color:var(--ink); } .settings-label span { font-size:11px; color:var(--muted); font-weight:400; text-align:right; } .settings-theme { max-width:200px; margin-left:auto; } .settings-theme button { padding:8px 5px; } .settings-about { margin:0; color:var(--muted); font-size:11px; line-height:1.7; background:#f5f8f7; border-radius:5px; padding:10px 12px; } :root[data-theme='dark'] .settings-about { background:#132d2e; }
 .icon-btn.fav-active { color:var(--teal); background:#edf7f4; } :root[data-theme='dark'] .icon-btn.fav-active { background:#1c4148; }
+/* Workspace and per-user LLM configuration */
+.workspace-layout { display: grid; grid-template-columns: minmax(260px, 320px) 1fr; gap: 20px; align-items: start; }
+.workspace-create, .workspace-card { border: 1px solid var(--line); background: var(--paper); border-radius: 18px; padding: 20px; box-shadow: var(--shadow); }
+.workspace-create .primary-btn { width: 100%; justify-content: center; margin-top: 8px; }
+.workspace-select { display: flex; gap: 10px; align-items: center; margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+.workspace-select select, .llm-form select { border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; background: var(--paper); color: var(--ink); }
+.workspace-list { display: grid; gap: 12px; }
+.workspace-card { display: flex; align-items: center; gap: 14px; }
+.workspace-card.selected { border-color: var(--teal); box-shadow: 0 0 0 3px #218c7d18; }
+.workspace-card-mark { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; background: rgba(58,169,130,.12); color: var(--teal); }
+.workspace-card > div:nth-child(2) { display: grid; gap: 4px; flex: 1; }
+.workspace-card b { font-size: 16px; }
+.workspace-card span, .workspace-card small { color: var(--muted); font-size: 12px; }
+.workspace-card small { color: var(--teal); }
+.workspace-count { color: var(--muted); font-size: 13px; }
+.llm-form { display: grid; gap: 10px; margin-top: 14px; }
+.llm-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.llm-status { color: var(--muted); font-size: 12px; margin: 0; }
+.workspace-detail { margin-top: 20px; border: 1px solid var(--line); background: var(--paper); border-radius: 18px; padding: 24px; box-shadow: var(--shadow); }
+.workspace-detail textarea { width: 100%; min-height: 190px; resize: vertical; border: 1px solid var(--line); background: var(--paper); color: var(--ink); border-radius: 8px; padding: 12px; outline: 0; font-size: 12px; line-height: 1.6; }
+.workspace-detail textarea:focus { border-color: var(--teal); }
+.workspace-detail-actions { display: flex; gap: 10px; margin-top: 14px; }
+.generated-list { display: grid; gap: 10px; margin-top: 22px; }
+.generated-list article { border-top: 1px solid var(--line); padding-top: 12px; }
+.generated-list b { font-size: 13px; }
+.generated-list p { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 7px 0 0; white-space: pre-wrap; }

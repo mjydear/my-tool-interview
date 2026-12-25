@@ -9,6 +9,11 @@ spring:
   sql:
     init:
       mode: never
+  flyway:
+    enabled: ${FLYWAY_ENABLED:false}
+    baseline-on-migrate: true
+    baseline-version: 0
+    locations: classpath:db/migration
   autoconfigure:
     exclude:
       # Only create the Elasticsearch client when app.integrations.elasticsearch-enabled
@@ -94,6 +99,16 @@ app:
     access-key: ${APP_OSS_ACCESS_KEY:}
     secret-key: ${APP_OSS_SECRET_KEY:}
     bucket: ${APP_OSS_BUCKET:}
+  security:
+    encryption-key: ${WORKSPACE_ENCRYPTION_KEY:${JWT_SECRET:change-me-in-production-change-me-in-production}}
+  workspace:
+    provisioning-enabled: ${WORKSPACE_PROVISIONING_ENABLED:false}
+    admin-url: ${WORKSPACE_DB_ADMIN_URL:}
+    admin-username: ${WORKSPACE_DB_ADMIN_USERNAME:}
+    admin-password: ${WORKSPACE_DB_ADMIN_PASSWORD:}
+    database-host: ${WORKSPACE_DB_HOST:localhost}
+    database-port: ${WORKSPACE_DB_PORT:3306}
+    database-prefix: ${WORKSPACE_DB_PREFIX:interview_ws_}
 management:
   endpoints:
     web:

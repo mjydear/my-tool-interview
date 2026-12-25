@@ -1,0 +1,70 @@
+name: interview-craft
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      APP_DEMO_MODE: "false"
+      SERVER_PORT: 10000
+      DB_URL: jdbc:mysql://mysql:3306/interview_assistant?useSSL=false&serverTimezone=UTC
+      DB_USERNAME: ${MYSQL_USER:-interview}
+      DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in deploy/.env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in deploy/.env}
+      FLYWAY_ENABLED: "true"
+      WORKSPACE_ENCRYPTION_KEY: ${WORKSPACE_ENCRYPTION_KEY:?Set WORKSPACE_ENCRYPTION_KEY in deploy/.env}
+      WORKSPACE_PROVISIONING_ENABLED: ${WORKSPACE_PROVISIONING_ENABLED:-true}
+      WORKSPACE_DB_ADMIN_URL: jdbc:mysql://mysql:3306/?useSSL=false&serverTimezone=UTC
+      WORKSPACE_DB_ADMIN_USERNAME: root
+      WORKSPACE_DB_ADMIN_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in deploy/.env}
+      WORKSPACE_DB_HOST: mysql
+      WORKSPACE_DB_PORT: 3306
+      APP_BOOTSTRAP_ADMIN_ENABLED: ${APP_BOOTSTRAP_ADMIN_ENABLED:-false}
+      APP_BOOTSTRAP_ADMIN_EMAIL: ${APP_BOOTSTRAP_ADMIN_EMAIL:-}
+      APP_BOOTSTRAP_ADMIN_PASSWORD: ${APP_BOOTSTRAP_ADMIN_PASSWORD:-}
+      KAFKA_ENABLED: "false"
+      OUTBOX_ENABLED: "false"
+      ELASTICSEARCH_ENABLED: "false"
+      DEEPSEEK_ENABLED: "false"
+      SESSION_REDIS_ENABLED: "false"
+      QUESTION_CACHE_REDIS_ENABLED: "false"
+      REDISSON_ENABLED: "false"
+      CANAL_ENABLED: "false"
+      SMTP_ENABLED: "false"
+      MANAGEMENT_HEALTH_REDIS_ENABLED: "false"
+      MANAGEMENT_HEALTH_KAFKA_ENABLED: "false"
+      MANAGEMENT_HEALTH_ELASTICSEARCH_ENABLED: "false"
+    ports:
+      - "80:10000"
+
+  mysql:
+    image: mysql:8.0.39
+    restart: unless-stopped
+    command:
+      - --default-authentication-plugin=mysql_native_password
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in deploy/.env}
+      MYSQL_DATABASE: interview_assistant
+      MYSQL_USER: ${MYSQL_USER:-interview}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in deploy/.env}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ../infra/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ../infra/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+volumes:
+  mysql_data:

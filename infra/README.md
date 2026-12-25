@@ -57,6 +57,18 @@ is 512 MB and can be changed with `ES_JAVA_OPTS`.
 
 ## Runtime wiring
 
+### Multi-tenant workspace databases
+
+The control database stores users, tenants, membership, workspace registry and
+encrypted LLM credentials. Each new job workspace receives a database named
+with the `interview_ws_` prefix and an isolated database user. Set
+`WORKSPACE_PROVISIONING_ENABLED=true`, `WORKSPACE_DB_ADMIN_URL`,
+`WORKSPACE_DB_ADMIN_USERNAME`, `WORKSPACE_DB_ADMIN_PASSWORD`,
+`WORKSPACE_DB_HOST`, `WORKSPACE_DB_PORT`, and a separate
+`WORKSPACE_ENCRYPTION_KEY` before enabling workspace creation. Existing
+databases receive the control-plane tables through Flyway when
+`FLYWAY_ENABLED=true`.
+
 - The backend uses `mysql:3306`, `redis:6379`, and `kafka:9092` inside the
   Compose network. Redis authentication is passed with Spring Boot's
   `SPRING_DATA_REDIS_PASSWORD`, not only to the Redis server process.
