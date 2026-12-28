@@ -5,6 +5,7 @@ import './styles.css'
 import { answerInterviewApi, fetchInterviews, fetchKnowledge, fetchLlmCredentials, fetchPendingQuestions, fetchProgress, fetchQuestions, finishInterviewApi, getCurrentUser, importMarkdown, login, logout, publishQuestion, register, reviewQuestion, saveLlmCredential, seedQuestions, startInterviewApi, streamAnswer, testLlmConfig, testLlmCredential, techStack, updateQuestion, uploadResume, type CurrentUser, type Difficulty, type LlmCredential, type Question, type ReviewQuestion, type Tech } from './api'
 import { KnowledgeLibrary } from './knowledge/KnowledgeLibrary'
 import { CareerApp } from './career/CareerApp'
+import { LearningMenu, type LearningDestination } from './navigation/LearningMenu'
 
 type View = 'overview' | 'learn' | 'bank' | 'interview' | 'history' | 'workspaces' | 'admin'
 type InterviewState = { status: 'setup' | 'running' | 'done'; mode: string; difficulty: Difficulty; count: number; index: number; answer: string; feedback: string; apiId?: string | number; turns?: any[]; score?: number | null; scoreDimensions?: string; summary?: string }
@@ -22,7 +23,7 @@ const currentTurnIndex = (turns: any[] | undefined) => {
   return index < 0 ? turns.length : index
 }
 const nav: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: '总览', icon: LayoutDashboard }, { id: 'workspaces', label: '岗位工作区', icon: BriefcaseBusiness }, { id: 'learn', label: '技术知识', icon: BookOpen }, { id: 'bank', label: '我的题库', icon: Library }, { id: 'interview', label: '模拟面试', icon: BrainCircuit }, { id: 'history', label: '面试复盘', icon: FileText }, { id: 'admin', label: '管理后台', icon: ShieldCheck },
+  { id: 'overview', label: '总览', icon: LayoutDashboard }, { id: 'workspaces', label: '岗位准备', icon: BriefcaseBusiness }, { id: 'learn', label: '技术知识', icon: BookOpen }, { id: 'bank', label: '我的题库', icon: Library }, { id: 'interview', label: '通用练习', icon: BrainCircuit }, { id: 'history', label: '通用面试记录', icon: FileText }, { id: 'admin', label: '管理后台', icon: ShieldCheck },
 ]
 
 function currentView(): View {
@@ -127,7 +128,9 @@ function App() {
   }
   const updateQuestionInList = (updated: Question) => setQuestions((list) => list.map((item) => item.id === updated.id ? updated : item))
   const streakDays = progress.reduce((max: number, item: any) => Math.max(max, item?.streakDays ?? 0), 0)
-  const visibleNav = nav.filter((item) => item.id !== 'admin' || currentUser?.role === 'ADMIN')
+  const primaryNav = nav.filter((item) => item.id === 'overview' || item.id === 'workspaces')
+  const learningDestination = ['learn', 'bank', 'interview', 'history'].includes(view) ? view as LearningDestination : undefined
+  const adminNav = currentUser?.role === 'ADMIN' ? nav.find((item) => item.id === 'admin') : undefined
   const knowledgeMode = view === 'learn'
   const navigate = (next: View) => {
     window.location.hash = next === 'workspaces' ? '#/career' : `#/${next}`
@@ -180,7 +183,11 @@ function App() {
     <aside id="app-sidebar" className={`sidebar ${mobileNav ? 'open' : ''}`}>
       <div className="brand"><div className="brand-mark"><Sparkles size={16} /></div><span>INTERVIEW CRAFT</span></div>
       <div className="profile-mini"><div className="avatar">{currentUser?.login?.slice(0, 1).toUpperCase() ?? '林'}</div><div><strong>{currentUser?.login ?? '未登录用户'}</strong><span>{currentUser?.demo ? '演示管理员' : currentUser ? `${currentUser.role} · 已登录` : '请登录保存学习记录'}</span></div></div>
-      <nav>{visibleNav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} /><span>{label}</span>{id === 'admin' && <em>NEW</em>}</button>)}</nav>
+      <nav className="app-sidebar-nav">
+        {primaryNav.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? 'active' : ''} onClick={() => navigate(id)}><Icon size={18} /><span>{label}</span></button>)}
+        <LearningMenu variant="sidebar" current={learningDestination} includeHistory={Boolean(currentUser)} onNavigate={navigate} />
+        {adminNav && <button className={view === 'admin' ? 'active' : ''} onClick={() => navigate('admin')}><ShieldCheck size={18} /><span>{adminNav.label}</span></button>}
+      </nav>
       <div className="sidebar-bottom">{streakDays > 0 && <div className="streak"><Flame size={17} /><div><b>{streakDays} 天</b><span>连续学习</span></div><ChevronRight size={15} /></div>}<button className="settings" onClick={() => setSettingsOpen(true)}><Settings size={17} />设置</button></div>
     </aside>
     <main className="main-content">
@@ -190,8 +197,10 @@ function App() {
           <span className="knowledge-brand-mark"><Sparkles size={16} /></span>InterviewCraft
         </button>
         <nav className="knowledge-product-nav" aria-label="应用导航">
-          {visibleNav.map(({ id, label }) => <button key={id} aria-current={view === id ? 'page' : undefined}
+          {primaryNav.map(({ id, label }) => <button key={id} aria-current={view === id ? 'page' : undefined}
             onClick={() => navigate(id)}>{label}</button>)}
+          <LearningMenu variant="topbar" current={learningDestination} includeHistory={Boolean(currentUser)} onNavigate={navigate} />
+          {adminNav && <button onClick={() => navigate('admin')}>{adminNav.label}</button>}
         </nav>
         <div className="knowledge-account-actions">
           {themeButton}

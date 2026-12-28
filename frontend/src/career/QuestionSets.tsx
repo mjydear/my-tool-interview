@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { CircleHelp, Play, Settings2, Sparkles } from 'lucide-react'
+import { ArrowRight, CircleHelp, Play, Sparkles } from 'lucide-react'
 import { generateWorkspaceQuestionSet, fetchCareerQuestionSet } from './api'
 import { ErrorNotice, errorMessage, formatDate, Loading, QuestionDetails, useAlive } from './shared'
 import type { QuestionSet, WorkspaceBundle } from './types'
 import type { Workspace } from '../api'
 
-export function QuestionSets({ workspace, bundle, onChanged, onConfigureModel, onStartPractice, isGuest = false }: { workspace: Workspace; bundle: WorkspaceBundle; onChanged: () => void; onConfigureModel: () => void; onStartPractice: (set: QuestionSet, questionIds?: number[]) => void; isGuest?: boolean }) {
+export function QuestionSets({ workspace, bundle, onChanged, onOpenPractice, onStartPractice, isGuest = false }: { workspace: Workspace; bundle: WorkspaceBundle; onChanged: () => void; onOpenPractice?: () => void; onStartPractice: (set: QuestionSet, questionIds?: number[]) => void; isGuest?: boolean }) {
   const [selectedId, setSelectedId] = useState<number | null>(bundle.sets[0]?.id ?? null)
   const [detail, setDetail] = useState<QuestionSet | null>(null)
   const [loading, setLoading] = useState(false)
@@ -45,7 +45,7 @@ export function QuestionSets({ workspace, bundle, onChanged, onConfigureModel, o
 
   const sets = bundle.sets
   return <article className="career-panel career-sets-panel">
-    <div className="career-panel-heading"><div><h2>岗位题集</h2><p>{isGuest ? '示例题集 · 3 道' : '每次生成的题集都会保存。'}</p></div>{!isGuest && <div className="career-actions"><button className="career-text-button" onClick={onConfigureModel}><Settings2 size={14} />配置个人模型</button><button className="career-button career-secondary" disabled={generating || Boolean(generateError)} onClick={() => void generate()}><Sparkles size={15} />{generating ? '生成中…' : '生成题集'}</button></div>}</div>
+    <div className="career-panel-heading"><div><h2>岗位题集</h2><p>{isGuest ? '示例题集 · 3 道' : '每次生成的题集都会保存。'}</p></div>{!isGuest && <button className="career-button career-secondary" disabled={generating || Boolean(generateError)} onClick={() => void generate()}><Sparkles size={15} />{generating ? '生成中…' : '生成题集'}</button>}</div>
     <ErrorNotice message={generateError} onRetry={() => void generate()} />
     <ErrorNotice message={loadError} onRetry={() => setRevision(value => value + 1)} />
     {generating && <Loading>正在根据岗位资料生成题集…</Loading>}
@@ -57,7 +57,9 @@ export function QuestionSets({ workspace, bundle, onChanged, onConfigureModel, o
         {!loading && detail && Number(detail.id) === selectedId && <>
           <div className="career-set-title">
             <div><h3>{detail.name || '岗位题集'}</h3><p>{detail.questions?.length ?? detail.questionCount} 道题{detail.createdAt && ` · ${formatDate(detail.createdAt)}`}</p></div>
-            {!!detail.questions?.length && <button className="career-button career-primary" onClick={() => onStartPractice(detail)}><Play size={15} />{isGuest ? '查看示例复盘' : `开始练习（${detail.questions.length} 道）`}</button>}
+            {!!detail.questions?.length && (isGuest
+              ? <button className="career-button career-primary" onClick={() => onStartPractice(detail)}><Play size={15} />查看示例复盘</button>
+              : <button className="career-button career-primary" onClick={onOpenPractice}><ArrowRight size={15} />去模拟面试</button>)}
           </div>
           {detail.questions?.length ? <div className="career-question-list">{detail.questions.map(question => <QuestionDetails key={question.id} question={question} />)}</div> : <p className="career-empty">这套题集没有题目。</p>}
         </>}

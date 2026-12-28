@@ -4,11 +4,13 @@ import { createWorkspace, fetchLlmCredentials, fetchTenants, fetchWorkspaces, ty
 import { fetchCareerInterview, fetchWorkspaceBundle, startCareerInterview } from './api'
 import { demoDocuments, demoJob, demoReview, demoSet } from './demo'
 import { InterviewPage, ReviewPage } from './InterviewPage'
+import { PracticeLaunch } from './PracticeLaunch'
 import { QuestionSets } from './QuestionSets'
 import { Records } from './Records'
 import { ErrorNotice, errorMessage, Loading, useAlive } from './shared'
 import { WorkspaceDocuments } from './WorkspaceDocuments'
 import type { CareerInterview, CareerRoute, QuestionSet, WorkspaceBundle, WorkspaceTab } from './types'
+import { LearningMenu, type LearningDestination } from '../navigation/LearningMenu'
 import './career.css'
 
 export type CareerAppProps = {
@@ -31,16 +33,23 @@ function parseRoute(hash: string): CareerRoute {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean)
   if (parts[0] !== 'career') return { kind: 'home' }
   if (parts[1] === 'demo') {
-    const tab = parts[2] === 'review' ? 'review' : parts[2] === 'question-sets' ? 'question-sets' : parts[2] === 'records' ? 'records' : 'documents'
-    return { kind: 'demo', tab }
+    if (parts[2] === 'review') return { kind: 'demo', tab: 'review' }
+    return { kind: 'demo', tab: workspaceTab(parts[2]) }
   }
   if (parts[1] === 'workspaces' && parts[2]) {
     if (parts[3] === 'interviews' && parts[4]) return { kind: 'interview', workspaceId: parts[2], interviewId: Number(parts[4]), review: parts[5] === 'review' }
-    const tab = parts[3] === 'question-sets' ? 'question-sets' : parts[3] === 'records' ? 'records' : 'documents'
+    const tab = workspaceTab(parts[3])
     const setId = parts[4] ? Number(parts[4]) : undefined
     return { kind: 'workspace', workspaceId: parts[2], tab, setId }
   }
   return { kind: 'home' }
+}
+
+function workspaceTab(value?: string): WorkspaceTab {
+  if (value === 'question-sets') return 'question-sets'
+  if (value === 'practice') return 'practice'
+  if (value === 'records') return 'records'
+  return 'documents'
 }
 
 function navigate(hash: string) {
@@ -53,7 +62,7 @@ function workspaceName(workspace: Workspace) {
 }
 
 function GuestLanding({ onLogin, onOpenKnowledge }: Pick<CareerAppProps, 'onLogin' | 'onOpenKnowledge'>) {
-  return <section className="career-landing"><div className="career-landing-copy"><p className="career-eyebrow"><Sparkles size={14} />INTERVIEW CRAFT · 岗位准备工作台</p><h1>把一份岗位，准备成一场有把握的面试。</h1><p>收集岗位资料，生成针对性的题集，再按题目逐题练习和复盘。先浏览一个公开示例，不需要登录。</p><div className="career-actions"><button className="career-button career-primary" onClick={() => navigate('#/career/demo/question-sets')}>查看岗位演示<ArrowRight size={15} /></button><button className="career-button career-secondary" onClick={onOpenKnowledge}><BookOpen size={15} />浏览技术知识</button><button className="career-text-button career-login-button" onClick={onLogin}><UserRound size={14} />登录 / 注册</button></div></div><div className="career-landing-card"><div className="career-demo-window"><div className="career-demo-window-head"><span className="career-mini-icon"><BriefcaseBusiness size={16} /></span><div><strong>Java 后端开发</strong><small>星桥科技 · 示例岗位</small></div><span className="career-tag">示例</span></div><ol><li><Check size={15} /><span>岗位资料</span><small>3 份</small></li><li><Check size={15} /><span>岗位题集</span><small>3 道</small></li><li><span className="career-dot-active" /><span>逐题复盘</span><small>可查看</small></li></ol><button className="career-text-button" onClick={() => navigate('#/career/demo/review')}>查看示例复盘<ArrowRight size={14} /></button></div></div><div className="career-landing-strip"><div><FileText size={18} /><span><strong>资料</strong><small>JD、简历、面经</small></span></div><div><Sparkles size={18} /><span><strong>题集</strong><small>参考答案与追问</small></span></div><div><History size={18} /><span><strong>复盘</strong><small>保留每题回答</small></span></div></div></section>
+  return <section className="career-landing"><div className="career-landing-copy"><p className="career-eyebrow"><Sparkles size={14} />INTERVIEW CRAFT · 岗位准备工作台</p><h1>把一份岗位，准备成一场有把握的面试。</h1><p>收集岗位资料，生成针对性的题集，再按题目逐题练习和复盘。先浏览一个公开示例，不需要登录。</p><div className="career-actions"><button className="career-button career-primary" onClick={() => navigate('#/career/demo/question-sets')}>查看岗位演示<ArrowRight size={15} /></button><button className="career-button career-secondary" onClick={onOpenKnowledge}><BookOpen size={15} />浏览技术知识</button><button className="career-text-button career-login-button" onClick={onLogin}><UserRound size={14} />登录 / 注册</button></div></div><div className="career-landing-card"><div className="career-demo-window"><div className="career-demo-window-head"><span className="career-mini-icon"><BriefcaseBusiness size={16} /></span><div><strong>Java 后端开发</strong><small>百度 · 演示岗位</small></div><span className="career-tag">示例</span></div><ol><li><Check size={15} /><span>岗位资料</span><small>3 份</small></li><li><Check size={15} /><span>岗位题集</span><small>3 道</small></li><li><span className="career-dot-active" /><span>逐题复盘</span><small>可查看</small></li></ol><button className="career-text-button" onClick={() => navigate('#/career/demo/review')}>查看示例复盘<ArrowRight size={14} /></button></div></div><div className="career-landing-strip"><div><FileText size={18} /><span><strong>资料</strong><small>JD、简历、面经</small></span></div><div><Sparkles size={18} /><span><strong>题集</strong><small>参考答案与追问</small></span></div><div><History size={18} /><span><strong>复盘</strong><small>保留每题回答</small></span></div></div></section>
 }
 
 function ModelButton({ onConfigureModel, ready = false }: { onConfigureModel: () => void; ready?: boolean }) {
@@ -206,16 +215,19 @@ function CareerSession({ currentUser, onLogin, onOpenKnowledge, onOpenBank, onOp
   const continueExisting = () => {
     if (currentWorkspace && existingInterviewId != null) navigate(`#/career/workspaces/${currentWorkspace.id}/interviews/${existingInterviewId}`)
   }
+  const openLearning = (destination: LearningDestination) => {
+    if (destination === 'learn') onOpenKnowledge()
+    if (destination === 'bank') onOpenBank()
+    if (destination === 'interview') onOpenPractice()
+    if (destination === 'history') onOpenHistory()
+  }
   return <div className="career-shell">
     <header className="career-chrome">
       <button className="career-brand" onClick={() => navigate('#/career')}><span className="career-brand-icon"><Sparkles size={16} /></span><span>Interview Craft</span></button>
       <nav className="career-top-nav" aria-label="应用导航">
-        <button aria-current={route.kind === 'home' ? 'page' : undefined} onClick={() => navigate('#/career')}>{account ? '工作台' : '体验首页'}</button>
-        <button aria-current={route.kind !== 'home' ? 'page' : undefined} onClick={() => account && currentWorkspace ? selectWorkspace(currentWorkspace.id) : navigate('#/career/demo/documents')}>{account ? '岗位工作区' : '岗位演示'}</button>
-        <button onClick={onOpenKnowledge}>技术知识</button>
-        <button onClick={onOpenBank}>我的题库</button>
-        <button onClick={onOpenPractice}>通用练习</button>
-        {account && <button onClick={onOpenHistory}>通用面试记录</button>}
+        <button aria-current={route.kind === 'home' ? 'page' : undefined} onClick={() => navigate('#/career')}>{account ? '总览' : '体验首页'}</button>
+        <button aria-current={route.kind !== 'home' ? 'page' : undefined} onClick={() => account && currentWorkspace ? selectWorkspace(currentWorkspace.id) : navigate('#/career/demo/documents')}>{account ? '岗位准备' : '岗位演示'}</button>
+        <LearningMenu variant="career" includeHistory={Boolean(account)} onNavigate={openLearning} />
         {currentUser?.role === 'ADMIN' && onOpenAdmin && <button onClick={onOpenAdmin}>管理后台</button>}
       </nav>
       <div className="career-chrome-actions">
@@ -234,7 +246,7 @@ function CareerSession({ currentUser, onLogin, onOpenKnowledge, onOpenBank, onOp
         {!loading && !workspaceError && workspaces.length === 0 && <EmptyWorkbench tenant={tenants[0]} onCreated={onCreated} onConfigureModel={onConfigureModel} />}
         {!loading && workspaces.length > 0 && !currentWorkspace && <ErrorNotice message="找不到这个岗位。" onRetry={() => navigate('#/career')} />}
         {currentWorkspace && route.kind === 'home' && <section className="career-dashboard">
-          <div className="career-page-head"><div><h1>工作台</h1><p>查看岗位准备进度与下一步。</p></div><button className="career-button career-secondary" onClick={() => openTab('records')}><History size={15} />练习记录</button></div>
+          <div className="career-page-head"><div><h1>总览</h1><p>从最近准备的岗位继续。</p></div><button className="career-button career-secondary" onClick={() => openTab('records')}><History size={15} />练习记录</button></div>
           {currentBundle ? <PreparationSteps workspace={currentWorkspace} bundle={currentBundle} onOpenTab={openTab} onOpenInterview={openInterview} /> : !error && <Loading>正在读取准备进度…</Loading>}
           <div className="career-dashboard-jobs"><div className="career-panel-heading"><h2>我的岗位</h2>{tenants[0] && <CreateWorkspace tenantId={tenants[0].id} onCreated={onCreated} />}</div>
             {workspaces.map(item => <button key={item.id} className="career-dashboard-job" onClick={() => selectWorkspace(item.id)}><span className="career-mini-icon"><BriefcaseBusiness size={16} /></span><span><strong>{item.positionName || item.name}</strong><small>{item.companyName || '未填写公司'}</small></span><ChevronRight size={16} /></button>)}
@@ -296,7 +308,7 @@ type WorkspaceProps = {
 }
 
 function MemberWorkspace({ workspace, workspaces = [], bundle, route, onSelectWorkspace, onWorkspaceCreated, onOpenTab, onChanged, onConfigureModel, modelReady = false, startError, startBusy, onStartPractice, onOpenInterview, onRetry, isGuest = false }: WorkspaceProps) {
-  const tabs: { id: WorkspaceTab; label: string }[] = [{ id: 'documents', label: '资料' }, { id: 'question-sets', label: '题集' }, { id: 'records', label: '练习记录' }]
+  const tabs: { id: WorkspaceTab; label: string }[] = [{ id: 'documents', label: '资料' }, { id: 'question-sets', label: '题集' }, { id: 'practice', label: '模拟面试' }, { id: 'records', label: '复盘' }]
   const activeInterview = bundle?.records.find(record => record.status === 'IN_PROGRESS')
   return <section className={`career-workbench${isGuest ? ' career-demo-workbench' : ''}`}>
     {!isGuest && <aside className="career-workspace-rail">
@@ -310,14 +322,15 @@ function MemberWorkspace({ workspace, workspaces = [], bundle, route, onSelectWo
         <div><p className="career-eyebrow">{isGuest ? '示例岗位 · 只读浏览' : '岗位工作区'}</p><h1>{bundle?.profile.positionName || workspace.positionName || workspace.name}</h1><p>{bundle?.profile.companyName || workspace.companyName || '未填写公司'}</p></div>
         {!isGuest && <ModelButton onConfigureModel={onConfigureModel} ready={modelReady} />}
       </div>
-      <nav className="career-workspace-tabs" aria-label="岗位详情">{tabs.map(tab => <button key={tab.id} aria-current={route.tab === tab.id ? 'page' : undefined} onClick={() => onOpenTab(tab.id)}>{tab.label}</button>)}</nav>
+      <nav className="career-stage-nav" aria-label="岗位准备阶段">{tabs.map((tab, index) => <button key={tab.id} aria-current={route.tab === tab.id ? 'step' : undefined} onClick={() => onOpenTab(tab.id)}><span>{index + 1}</span><strong>{tab.label}</strong></button>)}</nav>
       <ErrorNotice message={startError} />
       {startError && activeInterview && <button className="career-button career-primary" onClick={() => onOpenInterview(activeInterview)}><Play size={15} />继续已有练习</button>}
       {startBusy && <Loading>正在创建面试…</Loading>}
       {!bundle && <Loading>正在读取岗位资料…</Loading>}
       {bundle && route.tab === 'documents' && <WorkspaceDocuments workspace={workspace} bundle={bundle} onChanged={onChanged} onOpenSets={() => onOpenTab('question-sets')} isGuest={isGuest} />}
-      {bundle && route.tab === 'question-sets' && <QuestionSets workspace={workspace} bundle={bundle} onChanged={onChanged} onConfigureModel={onConfigureModel} onStartPractice={onStartPractice} isGuest={isGuest} />}
-      {bundle && route.tab === 'records' && <Records workspace={workspace} bundle={bundle} onOpenInterview={onOpenInterview} onRetry={onRetry} onOpenSets={() => onOpenTab('question-sets')} />}
+      {bundle && route.tab === 'question-sets' && <QuestionSets workspace={workspace} bundle={bundle} onChanged={onChanged} onOpenPractice={() => onOpenTab('practice')} onStartPractice={onStartPractice} isGuest={isGuest} />}
+      {bundle && route.tab === 'practice' && <PracticeLaunch workspace={workspace} bundle={bundle} onStartPractice={set => onStartPractice(set)} onOpenInterview={onOpenInterview} isGuest={isGuest} busy={startBusy} />}
+      {bundle && route.tab === 'records' && <Records workspace={workspace} bundle={bundle} onOpenInterview={onOpenInterview} onRetry={onRetry} onOpenPractice={() => onOpenTab('practice')} />}
     </div>
   </section>
 }
@@ -328,18 +341,28 @@ function PreparationSteps({ workspace, bundle, onOpenTab, onOpenInterview }: { w
   const active = bundle.records.find(record => record.status === 'IN_PROGRESS')
   const completed = bundle.records.find(record => record.status === 'COMPLETED')
   const current = active ? 2 : !hasJd ? 0 : !latestSet ? 1 : !completed ? 2 : 3
+  const completedCount = Number(hasJd) + Number(Boolean(latestSet)) + Number(Boolean(active || completed)) + Number(Boolean(completed))
+  const next = active
+    ? { title: '继续模拟面试', detail: `当前练习已完成 ${active.currentIndex} / ${active.questionCount} 道题。`, label: '继续练习', open: () => onOpenInterview(active) }
+    : !hasJd
+      ? { title: '先整理岗位资料', detail: '添加 JD、简历或面经，让题目贴近目标岗位。', label: '添加资料', open: () => onOpenTab('documents') }
+      : !latestSet
+        ? { title: '生成第一套岗位题集', detail: '根据已保存的岗位资料生成针对性题目。', label: '准备题集', open: () => onOpenTab('question-sets') }
+        : !completed
+          ? { title: '开始一场岗位模拟面试', detail: `${latestSet.questionCount} 道题已经准备好，练习后可以逐题复盘。`, label: '开始练习', open: () => onOpenTab('practice') }
+          : { title: '回看最近一次练习', detail: '查看回答反馈和参考答案，也可以重练薄弱题。', label: '打开复盘', open: () => onOpenInterview(completed) }
   const steps = [
-    { title: '整理岗位资料', detail: hasJd ? `${bundle.documents.length || 1} 份资料已保存` : '添加岗位 JD、简历或面经', action: hasJd ? '看资料' : '添加资料', done: hasJd, open: () => onOpenTab('documents'), icon: FileText },
-    { title: '生成岗位题集', detail: latestSet ? `${latestSet.name || '岗位题集'} · ${latestSet.questionCount} 道` : '保存资料后生成题集', action: latestSet ? '看题集' : '准备题集', done: Boolean(latestSet), open: () => onOpenTab('question-sets'), icon: Sparkles },
-    { title: '模拟面试', detail: active ? '有一场练习待继续' : completed ? '已有完成的练习' : '选择一套题开始练习', action: active ? '继续面试' : '选择题集', done: Boolean(completed) && !active, open: () => active ? onOpenInterview(active) : onOpenTab('question-sets'), icon: Play },
-    { title: '逐题复盘', detail: completed ? '回看已完成练习的作答和反馈' : '练习完成后回看作答', action: completed ? '打开复盘' : '看记录', done: Boolean(completed), open: () => completed ? onOpenInterview(completed) : onOpenTab('records'), icon: ClipboardCheck },
+    { title: '资料', detail: hasJd ? `${bundle.documents.length || 1} 份资料` : '添加 JD、简历或面经', done: hasJd, open: () => onOpenTab('documents'), icon: FileText },
+    { title: '题集', detail: latestSet ? `${latestSet.questionCount} 道题` : '生成岗位题目', done: Boolean(latestSet), open: () => onOpenTab('question-sets'), icon: Sparkles },
+    { title: '模拟面试', detail: active ? '进行中' : completed ? '已完成' : '开始练习', done: Boolean(completed), open: () => active ? onOpenInterview(active) : onOpenTab('practice'), icon: Play },
+    { title: '复盘', detail: completed ? '反馈可查看' : '练习完成后查看', done: Boolean(completed), open: () => completed ? onOpenInterview(completed) : onOpenTab('records'), icon: ClipboardCheck },
   ]
-  return <article className="career-panel career-steps-panel">
-    <div className="career-panel-heading"><div><h2>{bundle.profile.positionName || workspace.positionName || workspace.name}</h2><p>{bundle.profile.companyName || workspace.companyName || '未填写公司'} · 准备步骤</p></div></div>
-    <ol className="career-steps">{steps.map((step, index) => <li className={index === current ? 'active' : step.done ? 'complete' : ''} key={step.title}>
-      <span className="career-step-icon">{step.done ? <Check size={15} /> : <step.icon size={15} />}</span>
-      <div><strong>{step.title}</strong><small>{step.detail}</small></div>
-      <button className={index === current ? 'career-button career-primary' : 'career-text-button'} onClick={step.open}>{step.action}{index === current && <ArrowRight size={15} />}</button>
-    </li>)}</ol>
-  </article>
+
+  return <section className="career-dashboard-focus">
+    <article className="career-continue-card">
+      <div className="career-continue-copy"><p className="career-eyebrow">继续准备 · {bundle.profile.companyName || workspace.companyName || '当前岗位'}</p><h2>{next.title}</h2><p>{next.detail}</p><button className="career-button career-primary" onClick={next.open}>{next.label}<ArrowRight size={15} /></button></div>
+      <div className="career-continue-progress"><span>准备进度</span><strong>{completedCount} <small>/ 4 阶段</small></strong><div className="career-progress-track"><span style={{ width: `${completedCount * 25}%` }} /></div><small>{latestSet ? `${latestSet.name || '岗位题集'} · ${latestSet.questionCount} 道题` : '完成资料后生成岗位题集'}</small></div>
+    </article>
+    <nav className="career-dashboard-stepper" aria-label="岗位准备阶段">{steps.map((step, index) => <button key={step.title} type="button" className={`${index === current ? 'current' : ''}${step.done ? ' done' : ''}`} onClick={step.open}><span className="career-step-number">{step.done ? <Check size={14} /> : index + 1}</span><span><strong>{step.title}</strong><small>{step.detail}</small></span><ChevronRight size={14} /></button>)}</nav>
+  </section>
 }

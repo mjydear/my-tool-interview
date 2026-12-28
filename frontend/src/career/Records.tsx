@@ -10,11 +10,11 @@ function statusLabel(status: string) {
   return status || '未知状态'
 }
 
-export function Records({ workspace, bundle, onOpenInterview, onRetry, onOpenSets }: { workspace: Workspace; bundle: WorkspaceBundle; onOpenInterview: (interview: CareerInterview) => void; onRetry: (interview: CareerInterview, questionIds?: number[]) => void; onOpenSets: () => void }) {
+export function Records({ workspace, bundle, onOpenInterview, onRetry, onOpenPractice }: { workspace: Workspace; bundle: WorkspaceBundle; onOpenInterview: (interview: CareerInterview) => void; onRetry: (interview: CareerInterview, questionIds?: number[]) => void; onOpenPractice: () => void }) {
   const records = bundle.records
   return <article className="career-panel">
     <div className="career-panel-heading"><div><h2>练习记录</h2><p>保留每场练习的逐题作答、反馈和资料引用。</p></div><span className="career-tag">{records.length} 场</span></div>
-    {records.length === 0 && <div className="career-empty"><ClipboardCheck size={20} /><div><strong>还没有练习记录</strong><p>从岗位题集开始一场练习。</p></div><button className="career-button career-secondary" onClick={onOpenSets}>查看岗位题集<ArrowRight size={14} /></button></div>}
+    {records.length === 0 && <div className="career-empty"><ClipboardCheck size={20} /><div><strong>还没有练习记录</strong><p>从岗位题集开始一场练习。</p></div><button className="career-button career-secondary" onClick={onOpenPractice}>开始模拟面试<ArrowRight size={14} /></button></div>}
     {records.length > 0 && <div className="career-record-list">{records.map(record => {
       const turns = record.turns || []
       const weakIds = turns.filter(turn => !turn.answer?.trim() || (turn.score != null && turn.score < 60)).map(turn => turn.questionId)

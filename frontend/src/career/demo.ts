@@ -1,6 +1,6 @@
 import type { CareerDocument, CareerInterview, QuestionSet } from './types'
 
-export const demoJob = { companyName: '星桥科技', positionName: 'Java 后端开发' }
+export const demoJob = { companyName: '百度', positionName: 'Java 后端开发' }
 
 export const demoDocuments: CareerDocument[] = [
   { id: 'demo-jd', documentType: 'JD', fileName: '岗位 JD', sourceUrl: '', sourcePlatform: '', content: '负责 Java 服务开发与维护，熟悉 Spring Boot、MySQL 和 Redis。能根据线上指标定位服务性能问题，并参与高并发系统的稳定性建设。' },

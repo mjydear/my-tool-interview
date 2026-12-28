@@ -92,7 +92,7 @@ export type WorkspaceBundle = {
   records: CareerInterview[]
 }
 
-export type WorkspaceTab = 'documents' | 'question-sets' | 'records'
+export type WorkspaceTab = 'documents' | 'question-sets' | 'practice' | 'records'
 
 export type CareerRoute =
   | { kind: 'home' }
