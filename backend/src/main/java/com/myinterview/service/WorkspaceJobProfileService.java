@@ -1,11 +1,12 @@
 package com.myinterview.service;
 
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.sql.Statement;
+import javax.sql.DataSource;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Service
@@ -23,11 +24,23 @@ public class WorkspaceJobProfileService {
 
     public Map<String, Object> get(String workspaceId, Long userId) {
         access.requireMember(workspaceId, userId);
+        return read(jdbc(workspaceId), workspaceId);
+    }
+
+    private Map<String, Object> read(JdbcTemplate jdbc, String workspaceId) {
         try {
-            return jdbc(workspaceId).queryForMap("""
+            Map<String, Object> result = new LinkedHashMap<>(jdbc.queryForMap("""
                 select id, workspace_id, company_name, position_name, jd_text, extracted_profile, status, created_at, updated_at
                   from job_profiles where workspace_id = ?
-                """, workspaceId);
+                """, workspaceId));
+            result.put("workspaceId", result.get("workspace_id"));
+            result.put("companyName", result.get("company_name"));
+            result.put("positionName", result.get("position_name"));
+            result.put("jdText", result.get("jd_text"));
+            result.put("extractedProfile", result.get("extracted_profile"));
+            result.put("createdAt", result.get("created_at"));
+            result.put("updatedAt", result.get("updated_at"));
+            return result;
         } catch (org.springframework.dao.EmptyResultDataAccessException ignored) {
             return Map.of("workspaceId", workspaceId, "status", "DRAFT", "jdText", "");
         }
@@ -37,22 +50,20 @@ public class WorkspaceJobProfileService {
         access.requireWrite(workspaceId, userId);
         String normalizedJd = jdText == null ? "" : jdText.trim();
         if (normalizedJd.isBlank()) throw new IllegalArgumentException("JD content is required");
-        JdbcTemplate jdbc = jdbc(workspaceId);
-        Integer count = jdbc.queryForObject("select count(*) from job_profiles where workspace_id = ?", Integer.class, workspaceId);
-        if (count != null && count > 0) {
-            jdbc.update("""
-                update job_profiles set company_name = ?, position_name = ?, jd_text = ?, status = 'READY'
-                 where workspace_id = ?
-                """, blankToNull(companyName), blankToNull(positionName), normalizedJd, workspaceId);
-        } else {
+        if (companyName != null && companyName.trim().length() > 200) throw new IllegalArgumentException("company name is too long");
+        if (positionName != null && positionName.trim().length() > 200) throw new IllegalArgumentException("position name is too long");
+        DataSource dataSource = dataSources.require(workspaceId);
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        return new TransactionTemplate(new DataSourceTransactionManager(dataSource)).execute(status -> {
             jdbc.update("""
                 insert into job_profiles (workspace_id, company_name, position_name, jd_text, status)
                 values (?, ?, ?, ?, 'READY')
+                on duplicate key update company_name = values(company_name), position_name = values(position_name),
+                    jd_text = values(jd_text), status = 'READY'
                 """, workspaceId, blankToNull(companyName), blankToNull(positionName), normalizedJd);
-        }
-        documents.deleteByType(workspaceId, userId, "JD");
-        documents.create(workspaceId, userId, "JD", "岗位 JD", null, "MANUAL", normalizedJd);
-        return get(workspaceId, userId);
+            documents.replaceJobDescription(jdbc, workspaceId, userId, normalizedJd);
+            return read(jdbc, workspaceId);
+        });
     }
 
     private JdbcTemplate jdbc(String workspaceId) { return new JdbcTemplate(dataSources.require(workspaceId)); }

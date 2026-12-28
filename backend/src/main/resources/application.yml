@@ -3,6 +3,10 @@ server:
 spring:
   application:
     name: interview-assistant-backend
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
   # MySQL DDL has one source of truth: infra/schema.sql. Compose mounts that
   # file when creating the database; the application must never run a stale
   # classpath schema script against an existing deployment.

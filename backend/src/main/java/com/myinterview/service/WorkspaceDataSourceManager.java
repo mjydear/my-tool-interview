@@ -4,10 +4,13 @@ import com.myinterview.repository.WorkspaceMapper;
 import com.myinterview.security.SecretCryptoService;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import jakarta.annotation.PreDestroy;
+import org.flywaydb.core.Flyway;
 import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
@@ -30,6 +33,16 @@ public class WorkspaceDataSourceManager {
         if (dataSource != null) dataSource.close();
     }
 
+    public Map<String, DataSource> initialized() {
+        return Map.copyOf(new HashMap<String, DataSource>(dataSources));
+    }
+
+    @PreDestroy
+    public void close() {
+        dataSources.values().forEach(HikariDataSource::close);
+        dataSources.clear();
+    }
+
     private HikariDataSource createDataSource(String workspaceId) {
         WorkspaceMapper.DatabaseRow row = mapper.findDatabase(workspaceId);
         if (row == null || !"READY".equalsIgnoreCase(row.getStatus())) {
@@ -45,6 +58,14 @@ public class WorkspaceDataSourceManager {
         config.setMinimumIdle(0);
         config.setConnectionTimeout(5000);
         config.setValidationTimeout(3000);
-        return new HikariDataSource(config);
+        HikariDataSource dataSource = new HikariDataSource(config);
+        try {
+            Flyway.configure().dataSource(dataSource).locations("classpath:workspace-migrations")
+                    .baselineOnMigrate(true).baselineVersion("1").target("2").load().migrate();
+            return dataSource;
+        } catch (RuntimeException | Error ex) {
+            dataSource.close();
+            throw ex;
+        }
     }
 }

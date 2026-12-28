@@ -178,9 +178,13 @@ async function authenticatedFetch(path: string, init: RequestInit = {}, accept =
   return retryResponse
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await authenticatedFetch(path, init)
-  if (!response.ok) throw new Error(`API ${response.status}`)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string; message?: string } | null
+    const message = body?.error || body?.message || '请求失败'
+    throw new Error(`${message}（HTTP ${response.status}）`)
+  }
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }

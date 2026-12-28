@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BookOpen, BrainCircuit, BriefcaseBusiness, Check, ChevronRight, CircleHelp, FileText, Flame, Gauge, Headphones, LayoutDashboard, Library, Menu, Mic, Play, Plus, Search, Settings, ShieldCheck, Sparkles, Upload, UserRound, X } from 'lucide-react'
 import './styles.css'
-import { answerInterviewApi, createWorkspace, createWorkspaceDocument, demoLogin, fetchInterviews, fetchJobProfile, fetchKnowledge, fetchLlmCredentials, fetchTenants, fetchWorkspaces, fetchPendingQuestions, fetchProgress, fetchQuestions, finishInterviewApi, generateWorkspaceQuestionSet, getCurrentUser, importMarkdown, login, logout, publishQuestion, register, resumeInterviewApi, reviewQuestion, saveJobProfile, saveLlmCredential, seedQuestions, startInterviewApi, streamAnswer, testLlmConfig, testLlmCredential, techStack, updateQuestion, uploadResume, type CurrentUser, type Difficulty, type LlmCredential, type Question, type ReviewQuestion, type Tech, type Tenant, type Workspace } from './api'
+import { answerInterviewApi, fetchInterviews, fetchKnowledge, fetchLlmCredentials, fetchPendingQuestions, fetchProgress, fetchQuestions, finishInterviewApi, getCurrentUser, importMarkdown, login, logout, publishQuestion, register, reviewQuestion, saveLlmCredential, seedQuestions, startInterviewApi, streamAnswer, testLlmConfig, testLlmCredential, techStack, updateQuestion, uploadResume, type CurrentUser, type Difficulty, type LlmCredential, type Question, type ReviewQuestion, type Tech } from './api'
 import { KnowledgeLibrary } from './knowledge/KnowledgeLibrary'
+import { CareerApp } from './career/CareerApp'
 
 type View = 'overview' | 'learn' | 'bank' | 'interview' | 'history' | 'workspaces' | 'admin'
 type InterviewState = { status: 'setup' | 'running' | 'done'; mode: string; difficulty: Difficulty; count: number; index: number; answer: string; feedback: string; apiId?: string | number; turns?: any[]; score?: number | null; scoreDimensions?: string; summary?: string }
@@ -24,8 +25,14 @@ const nav: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: '总览', icon: LayoutDashboard }, { id: 'workspaces', label: '岗位工作区', icon: BriefcaseBusiness }, { id: 'learn', label: '技术知识', icon: BookOpen }, { id: 'bank', label: '我的题库', icon: Library }, { id: 'interview', label: '模拟面试', icon: BrainCircuit }, { id: 'history', label: '面试复盘', icon: FileText }, { id: 'admin', label: '管理后台', icon: ShieldCheck },
 ]
 
+function currentView(): View {
+  const [, route] = window.location.hash.split('/')
+  if (route === 'career') return 'workspaces'
+  return nav.find(item => item.id === route)?.id ?? 'workspaces'
+}
+
 function App() {
-  const [view, setView] = useState<View>('overview'); const [mobileNav, setMobileNav] = useState(false)
+  const [view, setView] = useState<View>(currentView); const [mobileNav, setMobileNav] = useState(false)
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(() => getCurrentUser())
   const [questions, setQuestions] = useState<Question[]>(seedQuestions); const [notice, setNotice] = useState('')
   const [tech, setTech] = useState<Tech[]>(techStack); const [search, setSearch] = useState('')
@@ -36,17 +43,33 @@ function App() {
   const [importOpen, setImportOpen] = useState(false)
   const [authOpen, setAuthOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [modelRevision, setModelRevision] = useState(0)
   const [dark, setDark] = useState(() => window.localStorage.getItem('interview_theme') === 'dark')
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; window.localStorage.setItem('interview_theme', dark ? 'dark' : 'light') }, [dark])
+  useEffect(() => { void fetchKnowledge().then(setTech) }, [])
   useEffect(() => {
-    fetchQuestions().then((items) => { if (items.length) setQuestions(items) })
-    fetchKnowledge().then(setTech)
-  }, [])
-  useEffect(() => { if (currentUser) { fetchInterviews().then((list) => setInterviews(Array.isArray(list) ? list : [])).catch(() => { /* not logged in */ }); fetchProgress().then((list) => setProgress(Array.isArray(list) ? list : [])).catch(() => { /* not logged in */ }) } }, [currentUser?.userId])
+    let stale = false
+    setQuestions(seedQuestions)
+    setInterviews([])
+    setProgress([])
+    if (currentUser) {
+      void fetchQuestions().then(items => { if (!stale) setQuestions(items) })
+      void fetchInterviews().then(list => { if (!stale && Array.isArray(list)) setInterviews(list) }).catch(() => {})
+      void fetchProgress().then(list => { if (!stale && Array.isArray(list)) setProgress(list) }).catch(() => {})
+    }
+    return () => { stale = true }
+  }, [currentUser?.userId])
   const filteredQuestions = useMemo(() => questions.filter((q) => `${q.title} ${q.tags.join(' ')}`.toLowerCase().includes(search.toLowerCase())), [questions, search])
   const toast = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(''), 2600) }
-  const handleDemoLogin = async () => { const user = await demoLogin(); setCurrentUser(user); toast('已进入演示账号：admin@example.com') }
-  const handleLogout = () => { logout(); setCurrentUser(null); toast('已退出登录') }
+  const handleLogout = () => {
+    logout()
+    setCurrentUser(null)
+    setSettingsOpen(false)
+    setImportOpen(false)
+    setInterview({ status: 'setup', mode: '综合面试', difficulty: '中级', count: 10, index: 0, answer: '', feedback: '' })
+    navigate('workspaces')
+    toast('已退出登录')
+  }
   const startInterview = async () => {
     let apiId: string | number | undefined
     try {
@@ -102,26 +125,47 @@ function App() {
     }
     setInterview((s) => ({ ...s, status: 'done' })); toast('面试完成，正在生成复盘')
   }
-  const resumeInterview = async () => {
-    try {
-      const interviews = await fetchInterviews()
-      const active = interviews.find((item) => item?.status === 'IN_PROGRESS')
-      if (!active?.id) return false
-      const restored = await resumeInterviewApi(active.id)
-      setInterview((s) => ({ ...s, status: restored.status === 'COMPLETED' ? 'done' : 'running', mode: restored.mode ?? s.mode, difficulty: normalizeInterviewDifficulty(restored.difficulty, s.difficulty), count: restored.questionCount ?? 10, index: restored.currentIndex ?? currentTurnIndex(restored.turns), answer: '', feedback: '', apiId: restored.id, turns: restored.turns, score: restored.score ?? s.score, scoreDimensions: restored.scoreDimensions ?? s.scoreDimensions, summary: restored.summary ?? s.summary }))
-      setView('interview')
-      toast('已恢复未完成面试')
-      return true
-    } catch { return false }
-  }
-  useEffect(() => { if (currentUser && !currentUser.demo) { void resumeInterview() } }, [currentUser?.userId])
   const updateQuestionInList = (updated: Question) => setQuestions((list) => list.map((item) => item.id === updated.id ? updated : item))
   const streakDays = progress.reduce((max: number, item: any) => Math.max(max, item?.streakDays ?? 0), 0)
   const visibleNav = nav.filter((item) => item.id !== 'admin' || currentUser?.role === 'ADMIN')
   const knowledgeMode = view === 'learn'
   const navigate = (next: View) => {
+    window.location.hash = next === 'workspaces' ? '#/career' : `#/${next}`
     setView(next)
     setMobileNav(false)
+  }
+  useEffect(() => {
+    const onHashChange = () => { setView(currentView()); setMobileNav(false) }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+  const closeSettings = () => { setSettingsOpen(false); setModelRevision(value => value + 1) }
+  const authenticate = (user: CurrentUser, message: string) => {
+    setCurrentUser(user)
+    setAuthOpen(false)
+    navigate('workspaces')
+    toast(message)
+  }
+  const settings = settingsOpen && <SettingsModal onClose={closeSettings} dark={dark} setDark={setDark} currentUser={currentUser} onToast={toast} />
+  const auth = authOpen && <AuthModal onClose={() => setAuthOpen(false)} onAuthenticated={authenticate} />
+  if (view === 'workspaces') {
+    return <>
+      <CareerApp
+        currentUser={currentUser}
+        onLogin={() => setAuthOpen(true)}
+        onOpenKnowledge={() => navigate('learn')}
+        onOpenBank={() => navigate('bank')}
+        onOpenHistory={() => navigate('history')}
+        onOpenPractice={() => navigate('interview')}
+        onOpenAdmin={() => navigate('admin')}
+        onConfigureModel={() => setSettingsOpen(true)}
+        onLogout={handleLogout}
+        modelRevision={modelRevision}
+      />
+      {notice && <div className="toast"><Check size={15} />{notice}</div>}
+      {auth}
+      {settings}
+    </>
   }
   const menuButton = <button className="icon-btn menu-btn" aria-label="应用菜单"
     aria-expanded={mobileNav} aria-controls="app-sidebar" onClick={() => setMobileNav(!mobileNav)}>
@@ -170,98 +214,16 @@ function App() {
         onOpenQuestion={(title) => { setSearch(title); navigate('bank') }} />
         : <div className="page-wrap">
           {view === 'overview' && <Overview onNavigate={navigate} tech={tech} interviews={interviews} progress={progress} currentUser={currentUser} />}
-          {view === 'workspaces' && <Workspaces currentUser={currentUser} onToast={toast} />}
           {view === 'bank' && <Bank questions={filteredQuestions} search={search} setSearch={setSearch} onImport={() => setImportOpen(true)} onToast={toast} currentUser={currentUser} onQuestionChanged={updateQuestionInList} />}
           {view === 'interview' && <Interview state={interview} setState={setInterview} start={startInterview} submit={submitAnswer} finish={finishInterview} />}
-          {view === 'history' && <History setInterview={setInterview} setView={setView} />}
+          {view === 'history' && <History setInterview={setInterview} setView={navigate} />}
           {view === 'admin' && currentUser?.role === 'ADMIN' && <Admin isAdmin onToast={toast} />}
         </div>}
     </main>
     {importOpen && <ImportModal onClose={() => setImportOpen(false)} onImported={(items) => { setQuestions((q) => [...items, ...q]); setImportOpen(false); toast(`已导入 ${items.length} 道题目`) }} />}
-    {authOpen && <AuthModal onClose={() => setAuthOpen(false)} onAuthenticated={(user, message) => { setCurrentUser(user); setAuthOpen(false); toast(message) }} />}
-    {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} dark={dark} setDark={setDark} currentUser={currentUser} onToast={toast} />}
+    {auth}
+    {settings}
   </div>
-}
-
-function Workspaces({ currentUser, onToast }: { currentUser: CurrentUser | null; onToast: (message: string) => void }) {
-  const [tenants, setTenants] = useState<Tenant[]>([])
-  const [tenantId, setTenantId] = useState<number | string | null>(null)
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
-  const [name, setName] = useState('')
-  const [companyName, setCompanyName] = useState('')
-  const [positionName, setPositionName] = useState('')
-  const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null)
-  const [jdText, setJdText] = useState('')
-  const [savingProfile, setSavingProfile] = useState(false)
-  const [generating, setGenerating] = useState(false)
-  const [generated, setGenerated] = useState<any[]>([])
-  const [loading, setLoading] = useState(false)
-  const [creating, setCreating] = useState(false)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!currentUser || currentUser.demo) return
-    setLoading(true)
-    fetchTenants()
-      .then((items) => {
-        setTenants(items)
-        setTenantId(items[0]?.id ?? null)
-      })
-      .catch(() => setError('无法读取租户信息，请重新登录后重试。'))
-      .finally(() => setLoading(false))
-  }, [currentUser?.userId])
-
-  useEffect(() => {
-    if (tenantId == null) return
-    fetchWorkspaces(tenantId).then(setWorkspaces).catch(() => setError('无法读取岗位工作区。'))
-  }, [tenantId])
-
-  useEffect(() => {
-    if (!selectedWorkspace) return
-    fetchJobProfile(selectedWorkspace.id).then((profile) => setJdText(profile?.jd_text ?? profile?.jdText ?? '')).catch(() => setJdText(''))
-  }, [selectedWorkspace?.id])
-
-  const create = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (tenantId == null || !name.trim()) return
-    setCreating(true)
-    setError('')
-    try {
-      const created = await createWorkspace(tenantId, { name: name.trim(), companyName: companyName.trim(), positionName: positionName.trim() })
-      setWorkspaces((items) => [created, ...items])
-      setName(''); setCompanyName(''); setPositionName('')
-      onToast(created.status === 'READY' ? '岗位工作区已创建' : '工作区已创建，数据库正在准备中')
-    } catch { setError('创建工作区失败，请确认租户和数据库配置。') } finally { setCreating(false) }
-  }
-
-  const saveProfile = async () => {
-    if (!selectedWorkspace || !jdText.trim()) { setError('请先填写岗位 JD。'); return }
-    setSavingProfile(true); setError('')
-    try { await saveJobProfile(selectedWorkspace.id, { companyName: selectedWorkspace.companyName, positionName: selectedWorkspace.positionName, jdText }); onToast('岗位 JD 已保存') }
-    catch { setError('岗位 JD 保存失败，请确认工作区数据库已就绪。') }
-    finally { setSavingProfile(false) }
-  }
-
-  const generate = async () => {
-    if (!selectedWorkspace) return
-    setGenerating(true); setError('')
-    try { const result = await generateWorkspaceQuestionSet(selectedWorkspace.id, 10); setGenerated(Array.isArray(result?.questions) ? result.questions : []); onToast(`已生成 ${result?.count ?? 0} 道岗位题目`) }
-    catch { setError('题目生成失败，请先保存 JD 并配置自己的 LLM Token。') }
-    finally { setGenerating(false) }
-  }
-
-  if (!currentUser) return <div className="empty-state"><BriefcaseBusiness size={28} /><h2>请先登录</h2><p>登录后可以创建自己的岗位工作区。</p></div>
-  if (currentUser.demo) return <div className="empty-state"><BriefcaseBusiness size={28} /><h2>演示账号不支持工作区</h2><p>请使用真实账号登录后创建岗位工作区。</p></div>
-  return <>
-    <div className="page-title"><div><p className="eyebrow">JOB WORKSPACES</p><h1>岗位工作区</h1><p>每个岗位拥有独立资料、题库和模拟面试。</p></div><div className="workspace-count">{workspaces.length} 个岗位</div></div>
-    {tenants.length > 1 && <label className="workspace-select"><span>当前租户</span><select value={String(tenantId ?? '')} onChange={(event) => setTenantId(event.target.value)}>{tenants.map((tenant) => <option key={String(tenant.id)} value={String(tenant.id)}>{tenant.name}</option>)}</select></label>}
-    <div className="workspace-layout">
-      <form className="workspace-create" onSubmit={create}><div className="aside-label"><Plus size={15} />新建岗位</div><label className="auth-field"><span>工作区名称</span><input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：腾讯 Java 后端" required /></label><label className="auth-field"><span>公司</span><input value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="可选" /></label><label className="auth-field"><span>岗位</span><input value={positionName} onChange={(event) => setPositionName(event.target.value)} placeholder="可选" /></label><button className="primary-btn" disabled={creating}>{creating ? '创建中...' : '创建工作区'}<ChevronRight size={16} /></button></form>
-      <div className="workspace-list">{loading ? <p className="loading-note">正在读取工作区...</p> : workspaces.length === 0 ? <div className="empty-state compact"><BriefcaseBusiness size={25} /><h2>还没有岗位工作区</h2><p>创建一个岗位后上传 JD、简历和面经。</p></div> : workspaces.map((workspace) => <article className={`workspace-card ${selectedWorkspace?.id === workspace.id ? 'selected' : ''}`} key={workspace.id} onClick={() => setSelectedWorkspace(workspace)}><div className="workspace-card-mark"><BriefcaseBusiness size={18} /></div><div><b>{workspace.name}</b><span>{[workspace.companyName, workspace.positionName].filter(Boolean).join(' · ') || '尚未填写岗位信息'}</span><small>{workspace.status === 'READY' ? '独立数据库已就绪' : workspace.status === 'FAILED' ? '数据库初始化失败' : '数据库准备中'}</small></div><span className="done-tag">{workspace.status}</span></article>)}</div>
-    </div>
-    {selectedWorkspace && <section className="workspace-detail"><div className="section-heading"><div><p className="eyebrow">WORKSPACE CONTEXT</p><h2>{selectedWorkspace.name}</h2><p>保存 JD 后，模型会根据当前岗位生成专属题目。</p></div><span className="pill">{selectedWorkspace.status}</span></div><label className="auth-field"><span>岗位 JD</span><textarea value={jdText} onChange={(event) => setJdText(event.target.value)} placeholder="粘贴岗位描述、技术要求和职责..." /></label><div className="workspace-detail-actions"><button className="outline-btn" onClick={() => void saveProfile()} disabled={savingProfile}>{savingProfile ? '保存中...' : '保存 JD'}</button><button className="primary-btn" onClick={() => void generate()} disabled={generating || selectedWorkspace.status !== 'READY'}>{generating ? '生成中...' : '生成岗位题目'}<Sparkles size={15} /></button></div>{generated.length > 0 && <div className="generated-list">{generated.map((item, index) => <article key={`${item.id ?? index}`}><b>{index + 1}. {item.title}</b><p>{item.reference_answer ?? item.referenceAnswer ?? ''}</p></article>)}</div>}</section>}
-    {error && <p className="auth-error">{error}</p>}
-  </>
 }
 
 function Overview({ onNavigate, tech, interviews, progress, currentUser }: { onNavigate: (v: View) => void; tech: Tech[]; interviews: any[]; progress: any[]; currentUser: CurrentUser | null }) { const completed = interviews.filter((item) => item?.status === 'COMPLETED'); const average = completed.length ? Math.round(completed.reduce((sum, item) => sum + (item.score ?? 0), 0) / completed.length) : null; const answered = interviews.reduce((sum, item) => sum + (Array.isArray(item?.turns) ? item.turns.filter((turn: any) => turn?.answer != null && turn.answer !== '').length : 0), 0); const masteryBySlug: Record<string, number> = {}; progress.forEach((item) => { if (item?.technology) masteryBySlug[String(item.technology)] = item.mastery ?? 0 }); const techWithMastery = tech.map((item) => ({ ...item, mastery: masteryBySlug[item.id] ?? 0 })); const overall = average ?? (techWithMastery.length ? Math.round(techWithMastery.reduce((sum, item) => sum + item.mastery, 0) / techWithMastery.length) : null); return <><section className="hero"><div><p className="eyebrow">WEDNESDAY · 12 AUG 2026</p><h1>把每一次回答，<br /><span>练成你的底气。</span></h1><p className="hero-copy">从理解技术，到说清楚项目。这里是你的全栈面试训练场。</p><button className="primary-btn" onClick={() => onNavigate('interview')}><Play size={16} fill="currentColor" />开始一次模拟面试</button></div><div className="hero-orbit"><div className="orbit-core"><Gauge size={26} /><b>{overall != null ? overall : '—'}</b><span>综合掌握度</span></div><div className="orbit-ring ring-one" /><div className="orbit-ring ring-two" /></div></section><section className="stats-grid"><Stat icon={BrainCircuit} label="模拟面试" value={String(interviews.length)} suffix="场" trend={average != null ? `平均 ${average} 分` : '暂无完成记录'} /><Stat icon={Check} label="已答题目" value={String(answered)} suffix="题" trend="基于面试记录统计" /><Stat icon={Gauge} label="平均得分" value={average != null ? String(average) : '—'} suffix="分" trend={completed.length ? `${completed.length} 场已完成` : '完成一场后显示'} /></section><div className="section-heading"><div><p className="eyebrow">YOUR PATH</p><h2>继续你的学习路径</h2></div><button className="text-btn" onClick={() => onNavigate('learn')}>查看全部 <ChevronRight size={15} /></button></div>{progress.length === 0 && <p className="mastery-hint">{currentUser ? '完成一场模拟面试后，这里会显示你的技术掌握度。' : '登录后开始练习。'}</p>}<div className="tech-grid">{techWithMastery.slice(0, 4).map((item) => <article className="tech-card" key={item.id} onClick={() => onNavigate('learn')}><div className="tech-card-top"><span className="tech-icon" style={{ background: `${item.accent}18`, color: item.accent }}>{item.name.split(/[ /+]/)[0].slice(0, 2)}</span><span className="percent">{item.mastery > 0 ? `${item.mastery}%` : '未练习'}</span></div><h3>{item.name}</h3><p>{item.summary}</p><div className="progress"><span style={{ width: `${item.mastery}%`, background: item.accent }} /></div><footer><span>{item.lessons.length} 个章节</span><span className="continue">继续学习 <ChevronRight size={14} /></span></footer></article>)}</div></> }
